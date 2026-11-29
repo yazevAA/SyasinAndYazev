@@ -49,7 +49,7 @@ func (m *Manager) CreateRoom(playerID, playerName string) (Room, error) {
 
 	m.rooms[roomID] = newRoom
 
-	return *newRoom, nil
+	return cloneRoom(*newRoom), nil
 }
 
 // Подключение второго игрока.
@@ -100,7 +100,7 @@ func (m *Manager) JoinRoom(roomID, playerID, playerName string) (Room, error) {
 	currentRoom.Game = newGame
 	currentRoom.Status = RoomPlaying
 
-	return *currentRoom, nil
+	return cloneRoom(*currentRoom), nil
 }
 
 // Получение информации о комнате.
@@ -113,7 +113,7 @@ func (m *Manager) GetRoom(roomID string) (Room, error) {
 		return Room{}, ErrRoomNotFound
 	}
 
-	return *currentRoom, nil
+	return cloneRoom(*currentRoom), nil
 }
 
 // Получение списка ожидающих комнат.
@@ -125,7 +125,7 @@ func (m *Manager) ListRooms() []Room {
 
 	for _, currentRoom := range m.rooms {
 		if currentRoom.Status == RoomWaiting {
-			result = append(result, *currentRoom)
+			result = append(result, cloneRoom(*currentRoom))
 		}
 	}
 
@@ -296,4 +296,31 @@ func (m *Manager) CollectProduction(
 		playerID,
 		taskID,
 	)
+}
+
+// UpdateGame выполняет изменение игрового состояния под блокировкой менеджера.
+//
+// Переданная функция получает доступ к настоящей игровой партии.
+// Указатель на Game нельзя сохранять и использовать после завершения функции.
+func (m *Manager) UpdateGame(
+	roomID string,
+	update func(*game.Game) error,
+) error {
+	if update == nil {
+		return errors.New("функция обновления игры не задана")
+	}
+
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	currentRoom, exists := m.rooms[roomID]
+	if !exists {
+		return ErrRoomNotFound
+	}
+
+	if currentRoom.Status != RoomPlaying || currentRoom.Game == nil {
+		return errors.New("партия еще не началась")
+	}
+
+	return update(currentRoom.Game)
 }

@@ -6,20 +6,24 @@ import "errors"
 type ResourceType string
 
 const (
-	Metal   ResourceType = "metal"
-	Uranium ResourceType = "uranium"
-	Oxygen  ResourceType = "oxygen"
-	Biomass ResourceType = "biomass"
-	Energy  ResourceType = "energy"
+	Metal    ResourceType = "metal"
+	Uranium  ResourceType = "uranium"
+	Oxygen   ResourceType = "oxygen"
+	Biomass  ResourceType = "biomass"
+	Energy   ResourceType = "energy"
+	Rocket   ResourceType = "rocket"
+	Biodrone ResourceType = "biodrone"
 )
 
 // Запасы ресурсов игрока
 type Inventory struct {
-	Metal   int `json:"metal"`
-	Uranium int `json:"uranium"`
-	Oxygen  int `json:"oxygen"`
-	Biomass int `json:"biomass"`
-	Energy  int `json:"energy"`
+	Metal    int `json:"metal"`
+	Uranium  int `json:"uranium"`
+	Oxygen   int `json:"oxygen"`
+	Biomass  int `json:"biomass"`
+	Energy   int `json:"energy"`
+	Rocket   int `json:"rocket"`
+	Biodrone int `json:"biodrone"`
 }
 
 // Добавление ресурсов
@@ -39,6 +43,10 @@ func (i *Inventory) Add(resource ResourceType, amount int) error {
 		i.Biomass += amount
 	case Energy:
 		i.Energy += amount
+	case Rocket:
+		i.Rocket += amount
+	case Biodrone:
+		i.Biodrone += amount
 	default:
 		return errors.New("неизвестный тип ресурса")
 	}
@@ -63,6 +71,10 @@ func (i Inventory) Has(resource ResourceType, amount int) bool {
 		return i.Biomass >= amount
 	case Energy:
 		return i.Energy >= amount
+	case Rocket:
+		return i.Rocket >= amount
+	case Biodrone:
+		return i.Biodrone >= amount
 	default:
 		return false
 	}
@@ -89,6 +101,10 @@ func (i *Inventory) Spend(resource ResourceType, amount int) error {
 		i.Biomass -= amount
 	case Energy:
 		i.Energy -= amount
+	case Rocket:
+		i.Rocket -= amount
+	case Biodrone:
+		i.Biodrone -= amount
 	default:
 		return errors.New("неизвестный тип ресурса")
 	}
@@ -122,7 +138,7 @@ func NewProductionTask(
 	}
 
 	switch resource {
-	case Metal, Uranium, Oxygen, Biomass, Energy:
+	case Metal, Uranium, Oxygen, Biomass, Energy, Rocket, Biodrone:
 	default:
 		return ProductionTask{}, errors.New("неизвестный тип ресурса")
 	}

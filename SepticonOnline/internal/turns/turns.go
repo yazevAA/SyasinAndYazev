@@ -126,3 +126,20 @@ func (m *Manager) EndTurn(playerID string) error {
 
 	return nil
 }
+
+// Snapshot создаёт независимую копию состояния менеджера ходов.
+// Копия предназначена для безопасного чтения и передачи состояния наружу.
+func (m *Manager) Snapshot() *Manager {
+	if m == nil {
+		return nil
+	}
+
+	playerIDs := make([]string, len(m.PlayerIDs))
+	copy(playerIDs, m.PlayerIDs)
+
+	return &Manager{
+		PlayerIDs: playerIDs,
+		Turn:      m.Turn,
+		random:    rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+}

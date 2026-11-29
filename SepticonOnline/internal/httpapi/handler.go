@@ -3,12 +3,12 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
-	"strings"
-
 	"septikon-online/internal/resources"
 	"septikon-online/internal/robot"
 	"septikon-online/internal/room"
+	"strings"
 )
 
 type Handler struct {
@@ -53,7 +53,19 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, target any) error {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 
+	// Декодируем основной JSON-объект.
 	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+
+	// Проверяем, что после основного объекта нет других данных.
+	var extra any
+
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return errors.New("обнаружены дополнительные JSON-данные")
+		}
+
 		return err
 	}
 

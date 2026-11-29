@@ -1,5 +1,10 @@
 package board
 
+import "errors"
+
+// ErrInvalidCompartmentPosition — недопустимые координаты отсека.
+var ErrInvalidCompartmentPosition = errors.New("недопустимые координаты отсека")
+
 // Поиск отсека по идентификатору.
 func (b *Board) FindCompartment(id string) (*Compartment, error) {
 	for i := range b.Levels {

@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"septikon-online/internal/game"
+	"septikon-online/internal/robot"
 	"septikon-online/internal/room"
 )
 
@@ -294,6 +296,8 @@ func TestMethodNotAllowed(t *testing.T) {
 	}
 }
 
+// Проверяет перемещение робота.
+
 func TestMoveRobot(t *testing.T) {
 	manager := room.NewManager()
 	handler := NewHandler(manager)
@@ -310,13 +314,10 @@ func TestMoveRobot(t *testing.T) {
 		t.Fatalf("не удалось подключить второго игрока: %v", err)
 	}
 
-	// Получаем комнату и добавляем робота первому игроку.
-	currentRoom, err := manager.GetRoom("room-1")
-	if err != nil {
-		t.Fatalf("не удалось получить комнату: %v", err)
-	}
-
-	err = currentRoom.Game.AddRobot("player1", "robot-1", 1, 1)
+	// Добавляем робота первому игроку.
+	err = manager.UpdateGame("room-1", func(g *game.Game) error {
+		return g.AddRobot("player1", "robot-1", 1, 1)
+	})
 	if err != nil {
 		t.Fatalf("не удалось добавить робота: %v", err)
 	}
@@ -349,28 +350,28 @@ func TestMoveRobot(t *testing.T) {
 		t.Fatalf("некорректный результат кубика: %d", dice.Result)
 	}
 
-	// Отправляем робота по маршруту.
-	// Маршрут содержит 7 позиций, поэтому подходит для любого результата кубика.
-	moveRequest := httptest.NewRequest(
+	// Формируем маршрут в соответствии с результатом кубика.
+	// Первая позиция — начальная, остальные — шаги перемещения.
+	path := make([]robot.Position, dice.Result+1)
+
+	for i := range path {
+		path[i] = robot.Position{
+			Level:    1,
+			Position: i + 1,
+		}
+	}
+
+	// Отправляем запрос на перемещение робота.
+	moveResponse := performRequest(
+		handler,
 		http.MethodPost,
 		"/api/rooms/room-1/game/move-robot",
-		bytes.NewBufferString(`{
-			"playerId": "player1",
-			"robotId": "robot-1",
-			"path": [
-				{"level": 1, "position": 1},
-				{"level": 1, "position": 2},
-				{"level": 1, "position": 3},
-				{"level": 1, "position": 4},
-				{"level": 1, "position": 5},
-				{"level": 1, "position": 6},
-				{"level": 1, "position": 7}
-			]
-		}`),
+		GameActionRequest{
+			PlayerID: "player1",
+			RobotID:  "robot-1",
+			Path:     path,
+		},
 	)
-
-	moveResponse := httptest.NewRecorder()
-	handler.ServeHTTP(moveResponse, moveRequest)
 
 	if moveResponse.Code != http.StatusOK {
 		t.Fatalf(
@@ -386,32 +387,33 @@ func TestMoveRobot(t *testing.T) {
 		t.Fatalf("не удалось получить обновлённую комнату: %v", err)
 	}
 
-	robot := updatedRoom.Game.Players[0].Robots[0]
+	movedRobot := updatedRoom.Game.Players[0].Robots[0]
 	expectedPosition := 1 + dice.Result
 
-	if robot.Position.Position != expectedPosition {
+	if movedRobot.Position.Position != expectedPosition {
 		t.Fatalf(
 			"робот переместился неправильно: ожидалась позиция %d, получена %d",
 			expectedPosition,
-			robot.Position.Position,
+			movedRobot.Position.Position,
 		)
 	}
 
-	if robot.Position.Level != 1 {
+	if movedRobot.Position.Level != 1 {
 		t.Fatalf(
 			"ожидался уровень 1, получен уровень %d",
-			robot.Position.Level,
+			movedRobot.Position.Level,
 		)
 	}
 
 	t.Logf(
 		"робот успешно перемещён на %d клеток, новая позиция: уровень %d, клетка %d",
 		dice.Result,
-		robot.Position.Level,
-		robot.Position.Position,
+		movedRobot.Position.Level,
+		movedRobot.Position.Position,
 	)
 }
 
+// Создаёт тестовую комнату и настраивает количество металла.
 func newRepairTestEnvironment(t *testing.T, metal int) (*room.Manager, *Handler) {
 	t.Helper()
 
@@ -428,17 +430,24 @@ func newRepairTestEnvironment(t *testing.T, metal int) (*room.Manager, *Handler)
 		t.Fatalf("не удалось подключить второго игрока: %v", err)
 	}
 
-	currentRoom, err := manager.GetRoom("room-1")
-	if err != nil {
-		t.Fatalf("не удалось получить комнату: %v", err)
-	}
-
 	// Настраиваем количество металла у первого игрока.
-	currentRoom.Game.Players[0].Inventory.Metal = metal
+	err = manager.UpdateGame("room-1", func(g *game.Game) error {
+		player, err := g.FindPlayer("player1")
+		if err != nil {
+			return err
+		}
+
+		player.Inventory.Metal = metal
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("не удалось настроить ресурсы игрока: %v", err)
+	}
 
 	return manager, handler
 }
 
+// Подготавливает партию к началу ремонта.
 func prepareRepairTest(t *testing.T, handler *Handler) {
 	t.Helper()
 
@@ -461,16 +470,19 @@ func prepareRepairTest(t *testing.T, handler *Handler) {
 	}
 }
 
+// Проверяет успешный запуск ремонта.
 func TestStartRepair(t *testing.T) {
 	manager, handler := newRepairTestEnvironment(t, 10)
 
-	currentRoom, err := manager.GetRoom("room-1")
-	if err != nil {
-		t.Fatalf("не удалось получить комнату: %v", err)
-	}
-
 	// Повреждаем отсек первого игрока.
-	err = currentRoom.Game.Players[0].Station.DamageCompartment("L1-C1")
+	err := manager.UpdateGame("room-1", func(g *game.Game) error {
+		player, err := g.FindPlayer("player1")
+		if err != nil {
+			return err
+		}
+
+		return player.Station.DamageCompartment("L1-C1")
+	})
 	if err != nil {
 		t.Fatalf("не удалось повредить отсек: %v", err)
 	}
@@ -541,15 +553,19 @@ func TestStartRepair(t *testing.T) {
 	t.Log("ремонт успешно запущен, металл списан, задача создана")
 }
 
+// Проверяет отказ в ремонте при недостатке металла.
 func TestRepairInsufficientMetal(t *testing.T) {
 	manager, handler := newRepairTestEnvironment(t, 1)
 
-	currentRoom, err := manager.GetRoom("room-1")
-	if err != nil {
-		t.Fatalf("не удалось получить комнату: %v", err)
-	}
+	// Повреждаем отсек первого игрока.
+	err := manager.UpdateGame("room-1", func(g *game.Game) error {
+		player, err := g.FindPlayer("player1")
+		if err != nil {
+			return err
+		}
 
-	err = currentRoom.Game.Players[0].Station.DamageCompartment("L1-C1")
+		return player.Station.DamageCompartment("L1-C1")
+	})
 	if err != nil {
 		t.Fatalf("не удалось повредить отсек: %v", err)
 	}
@@ -594,6 +610,7 @@ func TestRepairInsufficientMetal(t *testing.T) {
 	t.Log("недостаток металла корректно обработан")
 }
 
+// Проверяет запрет ремонта неповреждённого отсека.
 func TestRepairUndamagedCompartment(t *testing.T) {
 	manager, handler := newRepairTestEnvironment(t, 10)
 
@@ -636,4 +653,171 @@ func TestRepairUndamagedCompartment(t *testing.T) {
 	}
 
 	t.Log("попытка ремонта исправного отсека корректно отклонена")
+}
+
+// Проверяет запрет дополнительных данных после JSON-объекта.
+func TestRejectTrailingJSON(t *testing.T) {
+	handler := newTestHandler()
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/rooms",
+		bytes.NewBufferString(
+			`{"playerId":"player1","playerName":"Игрок 1"} {"extra":true}`,
+		),
+	)
+
+	request.Header.Set("Content-Type", "application/json")
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf(
+			"ожидался статус %d, получен %d. Ответ: %s",
+			http.StatusBadRequest,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+// Проверяет запрет неизвестных полей в JSON-запросе.
+func TestRejectUnknownJSONField(t *testing.T) {
+	handler := newTestHandler()
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/rooms",
+		bytes.NewBufferString(
+			`{"playerId":"player1","playerName":"Игрок 1","unknownField":"value"}`,
+		),
+	)
+
+	request.Header.Set("Content-Type", "application/json")
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf(
+			"ожидался статус %d, получен %d. Ответ: %s",
+			http.StatusBadRequest,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+// Проверяет запрет создания комнаты с пустым ID игрока.
+func TestCreateRoomWithEmptyPlayerID(t *testing.T) {
+	handler := newTestHandler()
+
+	response := performRequest(
+		handler,
+		http.MethodPost,
+		"/api/rooms",
+		map[string]string{
+			"playerId":   "",
+			"playerName": "Игрок 1",
+		},
+	)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf(
+			"ожидался статус %d, получен %d. Ответ: %s",
+			http.StatusBadRequest,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+// Проверяет запрет создания комнаты с пустым именем игрока.
+func TestCreateRoomWithEmptyPlayerName(t *testing.T) {
+	handler := newTestHandler()
+
+	response := performRequest(
+		handler,
+		http.MethodPost,
+		"/api/rooms",
+		map[string]string{
+			"playerId":   "player1",
+			"playerName": "",
+		},
+	)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf(
+			"ожидался статус %d, получен %d. Ответ: %s",
+			http.StatusBadRequest,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+// Проверяет запрет подключения игрока с пустым ID или именем.
+func TestJoinRoomWithEmptyPlayerData(t *testing.T) {
+	tests := []struct {
+		name       string
+		playerID   string
+		playerName string
+	}{
+		{
+			name:       "пустой ID",
+			playerID:   "",
+			playerName: "Игрок 2",
+		},
+		{
+			name:       "пустое имя",
+			playerID:   "player2",
+			playerName: "",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler := newTestHandler()
+
+			// Создаём комнату первым игроком.
+			createResponse := performRequest(
+				handler,
+				http.MethodPost,
+				"/api/rooms",
+				map[string]string{
+					"playerId":   "player1",
+					"playerName": "Игрок 1",
+				},
+			)
+
+			if createResponse.Code != http.StatusCreated {
+				t.Fatalf(
+					"не удалось создать тестовую комнату: %d, %s",
+					createResponse.Code,
+					createResponse.Body.String(),
+				)
+			}
+
+			// Пытаемся подключить второго игрока.
+			joinResponse := performRequest(
+				handler,
+				http.MethodPost,
+				"/api/rooms/room-1/join",
+				map[string]string{
+					"playerId":   test.playerID,
+					"playerName": test.playerName,
+				},
+			)
+
+			if joinResponse.Code != http.StatusBadRequest {
+				t.Fatalf(
+					"ожидался статус %d, получен %d. Ответ: %s",
+					http.StatusBadRequest,
+					joinResponse.Code,
+					joinResponse.Body.String(),
+				)
+			}
+		})
+	}
 }

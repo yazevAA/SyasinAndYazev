@@ -2,13 +2,13 @@ package robot
 
 import "errors"
 
-// Положение робота на игровом поле
+// Position — положение робота на игровом поле.
 type Position struct {
 	Level    int `json:"level"`
 	Position int `json:"position"`
 }
 
-// Игровой робот
+// Robot — игровой клон или шпион.
 type Robot struct {
 	ID       string   `json:"id"`
 	OwnerID  string   `json:"ownerId"`
@@ -16,7 +16,7 @@ type Robot struct {
 	Active   bool     `json:"active"`
 }
 
-// Создание нового робота
+// NewRobot создаёт нового робота.
 func NewRobot(id string, ownerID string, level int, position int) Robot {
 	return Robot{
 		ID:      id,
@@ -29,7 +29,21 @@ func NewRobot(id string, ownerID string, level int, position int) Robot {
 	}
 }
 
-// Перемещение робота по заранее определённому маршруту
+// ValidatePosition проверяет координаты позиции станции.
+func ValidatePosition(position Position) error {
+	if position.Level < 1 || position.Level > 9 {
+		return errors.New("недопустимый уровень")
+	}
+
+	if position.Position < 1 || position.Position > 21 {
+		return errors.New("недопустимая позиция")
+	}
+
+	return nil
+}
+
+// Move перемещает робота по маршруту.
+// Первый элемент — текущая позиция, каждый следующий — один шаг.
 func (r *Robot) Move(path []Position, diceResult int) error {
 	if !r.Active {
 		return errors.New("робот неактивен")
@@ -43,39 +57,29 @@ func (r *Robot) Move(path []Position, diceResult int) error {
 		return errors.New("маршрут не задан")
 	}
 
-	// Ищем текущее положение робота в маршруте
-	currentIndex := -1
+	if path[0] != r.Position {
+		return errors.New("маршрут начинается не с текущей позиции робота")
+	}
 
-	for i, position := range path {
-		if position == r.Position {
-			currentIndex = i
-			break
+	if len(path) != diceResult+1 {
+		return errors.New("длина маршрута не соответствует результату кубика")
+	}
+
+	visited := make(map[Position]struct{}, len(path))
+
+	for _, position := range path {
+		if err := ValidatePosition(position); err != nil {
+			return err
 		}
+
+		if _, exists := visited[position]; exists {
+			return errors.New("маршрут не должен возвращаться на посещённую позицию")
+		}
+
+		visited[position] = struct{}{}
 	}
 
-	if currentIndex == -1 {
-		return errors.New("робот не найден на маршруте")
-	}
+	r.Position = path[len(path)-1]
 
-	// Проверяем, достаточно ли клеток для перемещения
-	newIndex := currentIndex + diceResult
-
-	if newIndex >= len(path) {
-		return errors.New("недостаточно клеток для перемещения")
-	}
-
-	// Проверяем допустимость конечной позиции.
-	nextPosition := path[newIndex]
-
-	if nextPosition.Level < 1 || nextPosition.Level > 9 {
-		return errors.New("некорректный уровень назначения")
-	}
-
-	if nextPosition.Position < 1 || nextPosition.Position > 21 {
-		return errors.New("некорректная позиция назначения")
-	}
-
-	// Перемещаем робота.
-	r.Position = nextPosition
 	return nil
 }
