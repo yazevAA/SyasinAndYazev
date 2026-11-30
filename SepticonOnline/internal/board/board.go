@@ -875,17 +875,58 @@ func NewConfiguredBoard() (Board, error) {
 		}
 	}
 
-	// Уровни 7–8: боевая зона.
+	// Уровни 7–8: боевая зона и пусковые шахты.
 	for levelNumber := 7; levelNumber <= 8; levelNumber++ {
 		for position := 1; position <= CompartmentsPerLevel; position++ {
 			compartmentID := fmt.Sprintf("L%d-C%d", levelNumber, position)
 
+			compartmentType := CompartmentCombat
+
+			// Расположение пусковых шахт согласно игровому полю.
+			if (levelNumber == 7 && (position == 5 || position == 12)) ||
+				(levelNumber == 8 && (position == 11 || position == 17)) {
+				compartmentType = CompartmentRocket
+			}
+
 			if err := board.SetCompartmentType(
 				compartmentID,
-				CompartmentCombat,
+				compartmentType,
 			); err != nil {
 				return Board{}, err
 			}
+		}
+	}
+
+	// Установка термитных мин.
+	thermiteMineIDs := []string{
+		"L8-C2",
+		"L8-C8",
+		"L7-C21",
+	}
+
+	for _, compartmentID := range thermiteMineIDs {
+		if err := board.SetCompartmentKind(
+			compartmentID,
+			KindThermiteMine,
+		); err != nil {
+			return Board{}, err
+		}
+	}
+
+	// Установка отсеков для боевых сателлитов.
+	satelliteIDs := []string{
+		"L8-C5",
+		"L8-C18",
+		"L7-C1",
+		"L7-C15",
+	}
+
+	for _, compartmentID := range satelliteIDs {
+		if err := board.SetCompartmentKind(
+			compartmentID,
+			KindSatellite,
+		); err != nil {
+			return Board{}, err
 		}
 	}
 

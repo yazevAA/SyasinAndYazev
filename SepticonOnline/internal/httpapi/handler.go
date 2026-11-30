@@ -202,6 +202,7 @@ type GameActionRequest struct {
 	Resource      resources.ResourceType `json:"resource"`
 	Amount        int                    `json:"amount"`
 	RequiredTurns int                    `json:"requiredTurns"`
+	GunnerIDs     []string               `json:"gunnerIds"`
 }
 
 type DiceResponse struct {
@@ -295,6 +296,7 @@ func (h *Handler) handleGameAction(
 			request.PlayerID,
 			request.RobotID,
 			request.Path,
+			request.GunnerIDs...,
 		)
 
 		if err != nil {

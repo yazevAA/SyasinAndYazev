@@ -6,7 +6,6 @@ import (
 	"septikon-online/internal/rocket"
 )
 
-// Создание тестовой игры с двумя игроками.
 func createRocketTestGame(t *testing.T) *Game {
 	t.Helper()
 
@@ -24,16 +23,14 @@ func createRocketTestGame(t *testing.T) *Game {
 	return g
 }
 
-// Создание робота-стрелка на поверхности первой станции.
 func addTestGunner(t *testing.T, g *Game) {
 	t.Helper()
 
 	if err := g.AddRobot("player-1", "gunner-1", 9, 1); err != nil {
-		t.Fatalf("не удалось создать стрелка: %v", err)
+		t.Fatalf("не удалось создать наводчика: %v", err)
 	}
 }
 
-// Проверка успешного запуска ракеты.
 func TestLaunchRocket(t *testing.T) {
 	g := createRocketTestGame(t)
 
@@ -73,51 +70,53 @@ func TestLaunchRocket(t *testing.T) {
 		t.Errorf("неверная целевая станция: %s", r.TargetStation)
 	}
 
-	if r.Position != 0 {
-		t.Errorf("ракета не должна перемещаться до завершения хода")
+	if r.SpacePosition.Step != 0 {
+		t.Errorf("ракета не должна двигаться до завершения хода")
+	}
+
+	if r.SpacePosition.Lane != 1 {
+		t.Errorf("ожидалась полоса 1, получено: %d", r.SpacePosition.Lane)
 	}
 }
 
-// Проверка продвижения ракеты после завершения хода.
 func TestRocketAdvancesAfterEndTurn(t *testing.T) {
 	g := createRocketTestGame(t)
 
-	if _, err := g.RollDice("player-1"); err != nil {
+	firstRoll, err := g.RollDice("player-1")
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	addTestGunner(t, g)
 
-	err := g.LaunchRocket(
+	if err := g.LaunchRocket(
 		"player-1",
 		"rocket-1",
 		"gunner-1",
 		"player-2",
 		10,
 		2,
-	)
-	if err != nil {
+	); err != nil {
 		t.Fatal(err)
 	}
 
-	// Первый игрок завершает ход.
 	if err := g.EndTurn("player-1"); err != nil {
 		t.Fatal(err)
 	}
 
-	if g.Rockets[0].Position != 2 {
+	if g.Rockets[0].SpacePosition.Step != firstRoll {
 		t.Errorf(
-			"ожидалась позиция 2, получено: %d",
-			g.Rockets[0].Position,
+			"ожидалась позиция %d, получено: %d",
+			firstRoll,
+			g.Rockets[0].SpacePosition.Step,
 		)
 	}
 
-	// Второй игрок бросает кубик.
-	if _, err := g.RollDice("player-2"); err != nil {
+	secondRoll, err := g.RollDice("player-2")
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Выполняем основное действие для завершения хода.
 	if err := g.TurnManager.UseAction("player-2"); err != nil {
 		t.Fatal(err)
 	}
@@ -126,23 +125,34 @@ func TestRocketAdvancesAfterEndTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Ракета должна продвинуться ещё на 2 позиции.
-	if g.Rockets[0].Position != 4 {
+	expectedStep := firstRoll + secondRoll
+	if expectedStep > 14 {
+		expectedStep = 14
+	}
+
+	if g.Rockets[0].SpacePosition.Step != expectedStep {
 		t.Errorf(
-			"ожидалась позиция 4, получено: %d",
-			g.Rockets[0].Position,
+			"ожидалась позиция %d, получено: %d",
+			expectedStep,
+			g.Rockets[0].SpacePosition.Step,
 		)
 	}
 
-	if g.Rockets[0].Status != rocket.RocketFlying {
+	if expectedStep < 14 && g.Rockets[0].Status != rocket.RocketFlying {
 		t.Errorf(
 			"ожидался статус flying, получено: %s",
 			g.Rockets[0].Status,
 		)
 	}
+
+	if expectedStep == 14 && g.Rockets[0].Status != rocket.RocketArrived {
+		t.Errorf(
+			"ожидался статус arrived, получено: %s",
+			g.Rockets[0].Status,
+		)
+	}
 }
 
-// Проверка запрета повторного использования ID ракеты.
 func TestLaunchRocketDuplicateID(t *testing.T) {
 	g := createRocketTestGame(t)
 
@@ -152,15 +162,14 @@ func TestLaunchRocketDuplicateID(t *testing.T) {
 
 	addTestGunner(t, g)
 
-	err := g.LaunchRocket(
+	if err := g.LaunchRocket(
 		"player-1",
 		"rocket-1",
 		"gunner-1",
 		"player-2",
 		10,
 		2,
-	)
-	if err != nil {
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -184,7 +193,7 @@ func TestLaunchRocketDuplicateID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = g.LaunchRocket(
+	err := g.LaunchRocket(
 		"player-1",
 		"rocket-1",
 		"gunner-1",

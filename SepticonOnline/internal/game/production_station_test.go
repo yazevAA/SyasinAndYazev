@@ -154,6 +154,9 @@ func TestStartProductionInUnknownCompartment(t *testing.T) {
 
 	p, _ := g.FindPlayer("player1")
 
+	// Делаем отсек неизвестным специально для этой проверки.
+	p.Station.Levels[0].Compartments[0].Type = board.CompartmentUnknown
+
 	err := g.StartProduction(
 		"player1",
 		"task-1",

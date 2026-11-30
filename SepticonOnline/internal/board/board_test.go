@@ -165,35 +165,45 @@ func TestNewConfiguredBoardOtherLevelsRemainUnconfigured(t *testing.T) {
 	}
 
 	for _, level := range board.Levels {
-		var expectedType CompartmentType
-
 		switch {
 		case level.Number >= 1 && level.Number <= 2:
-			expectedType = CompartmentProduction
+			for _, compartment := range level.Compartments {
+				if compartment.Type != CompartmentProduction {
+					t.Errorf(
+						"отсек %s: ожидался тип %s, получен %s",
+						compartment.ID,
+						CompartmentProduction,
+						compartment.Type,
+					)
+				}
+			}
 
 		case level.Number >= 3 && level.Number <= 6:
-			// Эти уровни проверяются отдельными тестами:
-			// TestNewConfiguredBoardStorageResources
-			// и TestNewConfiguredBoardCentralPassages.
-			continue
+			// Эти уровни проверяются отдельными тестами.
 
 		case level.Number >= 7 && level.Number <= 8:
-			expectedType = CompartmentCombat
+			for _, compartment := range level.Compartments {
+				expectedType := CompartmentCombat
+
+				if (level.Number == 7 &&
+					(compartment.Position == 5 || compartment.Position == 12)) ||
+					(level.Number == 8 &&
+						(compartment.Position == 11 || compartment.Position == 17)) {
+					expectedType = CompartmentRocket
+				}
+
+				if compartment.Type != expectedType {
+					t.Errorf(
+						"отсек %s: ожидался тип %s, получен %s",
+						compartment.ID,
+						expectedType,
+						compartment.Type,
+					)
+				}
+			}
 
 		default:
 			t.Errorf("неожиданный номер подземного уровня: %d", level.Number)
-			continue
-		}
-
-		for _, compartment := range level.Compartments {
-			if compartment.Type != expectedType {
-				t.Errorf(
-					"отсек %s: ожидался тип %s, получен %s",
-					compartment.ID,
-					expectedType,
-					compartment.Type,
-				)
-			}
 		}
 	}
 

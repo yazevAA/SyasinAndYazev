@@ -1,31 +1,61 @@
 package robot
 
-import "errors"
+import (
+	"errors"
 
-// Position — положение робота на игровом поле.
+	"septikon-online/internal/board"
+)
+
+// Position — положение робота на игровом поле станции.
 type Position struct {
 	Level    int `json:"level"`
 	Position int `json:"position"`
 }
 
+// WeaponType — тип ручного вооружения.
+type WeaponType string
+
+const (
+	WeaponDrill       WeaponType = "drill"
+	WeaponVibroCannon WeaponType = "vibro_cannon"
+	WeaponExplosives  WeaponType = "explosives"
+)
+
+// IsValidWeaponType проверяет тип вооружения.
+func IsValidWeaponType(weapon WeaponType) bool {
+	switch weapon {
+	case WeaponDrill, WeaponVibroCannon, WeaponExplosives:
+		return true
+	default:
+		return false
+	}
+}
+
 // Robot — игровой клон или шпион.
 type Robot struct {
-	ID       string   `json:"id"`
-	OwnerID  string   `json:"ownerId"`
-	Position Position `json:"position"`
-	Active   bool     `json:"active"`
+	ID              string               `json:"id"`
+	OwnerID         string               `json:"ownerId"`
+	ControllerID    string               `json:"controllerId,omitempty"`
+	Position        Position             `json:"position"`
+	SpacePosition   *board.SpacePosition `json:"spacePosition,omitempty"`
+	Active          bool                 `json:"active"`
+	IsSpy           bool                 `json:"isSpy,omitempty"`
+	OriginalOwnerID string               `json:"originalOwnerId,omitempty"`
+	Weapons         []WeaponType         `json:"weapons,omitempty"`
 }
 
 // NewRobot создаёт нового робота.
 func NewRobot(id string, ownerID string, level int, position int) Robot {
 	return Robot{
-		ID:      id,
-		OwnerID: ownerID,
+		ID:           id,
+		OwnerID:      ownerID,
+		ControllerID: ownerID,
 		Position: Position{
 			Level:    level,
 			Position: position,
 		},
-		Active: true,
+		Active:  true,
+		Weapons: make([]WeaponType, 0),
 	}
 }
 
@@ -40,6 +70,70 @@ func ValidatePosition(position Position) error {
 	}
 
 	return nil
+}
+
+// AddWeapon добавляет роботу ручное вооружение.
+// Повторяющиеся типы разрешены правилами игры.
+func (r *Robot) AddWeapon(weapon WeaponType) error {
+	if !IsValidWeaponType(weapon) {
+		return errors.New("неизвестный тип вооружения")
+	}
+
+	r.Weapons = append(r.Weapons, weapon)
+	return nil
+}
+
+// RemoveWeapon снимает у робота указанный тип вооружения.
+func (r *Robot) RemoveWeapon(weapon WeaponType) error {
+	for i, existing := range r.Weapons {
+		if existing == weapon {
+			r.Weapons = append(r.Weapons[:i], r.Weapons[i+1:]...)
+			return nil
+		}
+	}
+
+	return errors.New("у робота нет такого вооружения")
+}
+
+// ConvertToSpy превращает робота в шпиона.
+func (r *Robot) ConvertToSpy(newOwnerID string) error {
+	if newOwnerID == "" {
+		return errors.New("ID нового владельца не может быть пустым")
+	}
+	if r.IsSpy {
+		return errors.New("робот уже является шпионом")
+	}
+	if r.OwnerID == newOwnerID {
+		return errors.New("шпион не может принадлежать прежнему владельцу")
+	}
+
+	r.OriginalOwnerID = r.OwnerID
+	r.ControllerID = newOwnerID
+	r.IsSpy = true
+
+	return nil
+}
+
+// RestoreFromSpy возвращает шпиона первоначальному владельцу.
+func (r *Robot) RestoreFromSpy() error {
+	if !r.IsSpy || r.OriginalOwnerID == "" {
+		return errors.New("робот не является корректно зарегистрированным шпионом")
+	}
+
+	r.ControllerID = r.OriginalOwnerID
+	r.OriginalOwnerID = ""
+	r.IsSpy = false
+
+	return nil
+}
+
+// ControlledBy возвращает ID игрока, который сейчас управляет роботом.
+func (r Robot) ControlledBy() string {
+	if r.ControllerID != "" {
+		return r.ControllerID
+	}
+
+	return r.OwnerID
 }
 
 // Move перемещает робота по маршруту.

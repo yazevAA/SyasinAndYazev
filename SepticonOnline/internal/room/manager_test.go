@@ -111,7 +111,7 @@ func TestGetRoomReturnsIndependentCopy(t *testing.T) {
 	snapshot.Players[0].Name = "Изменённое имя"
 	snapshot.Game.Players[0].Inventory.Metal = 999
 	snapshot.Game.Players[0].Station.Levels[0].Compartments[0].Type =
-		board.CompartmentProduction
+		board.CompartmentCombat
 	snapshot.Game.TurnManager.Turn.Number = 999
 
 	// Повторно получаем комнату из менеджера.
@@ -130,7 +130,7 @@ func TestGetRoomReturnsIndependentCopy(t *testing.T) {
 	}
 
 	if actual.Game.Players[0].Station.Levels[0].Compartments[0].Type !=
-		board.CompartmentUnknown {
+		board.CompartmentProduction {
 		t.Error("изменение копии повлияло на игровое поле")
 	}
 
@@ -409,9 +409,15 @@ func TestGetRoomDeepCopyAllGameData(t *testing.T) {
 
 		// Ракета.
 		g.Rockets = append(g.Rockets, rocket.Rocket{
-			ID:      "rocket1",
-			OwnerID: "player1",
-			Speed:   5,
+			ID:            "rocket1",
+			OwnerID:       "player1",
+			SourceStation: "player1",
+			TargetStation: "player2",
+			SpacePosition: board.SpacePosition{
+				Lane: 5,
+				Step: 3,
+			},
+			Status: rocket.RocketFlying,
 		})
 
 		// Задача ремонта.
@@ -444,7 +450,7 @@ func TestGetRoomDeepCopyAllGameData(t *testing.T) {
 
 	snapshot.Game.Players[0].Station.Levels[0].Compartments[0].Damaged = false
 
-	snapshot.Game.Rockets[0].Speed = 999
+	snapshot.Game.Rockets[0].SpacePosition.Step = 999
 
 	snapshot.Game.Repairs[0].RemainingTurns = 999
 
@@ -475,7 +481,7 @@ func TestGetRoomDeepCopyAllGameData(t *testing.T) {
 	}
 
 	// Проверяем независимость ракет.
-	if actual.Game.Rockets[0].Speed != 5 {
+	if actual.Game.Rockets[0].SpacePosition.Step != 3 {
 		t.Error("изменение копии повлияло на ракету")
 	}
 

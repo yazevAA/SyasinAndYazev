@@ -172,6 +172,7 @@ func (m *Manager) MoveRobot(
 	playerID string,
 	robotID string,
 	path []robot.Position,
+	selectedGunnerIDs ...string,
 ) error {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
@@ -185,7 +186,12 @@ func (m *Manager) MoveRobot(
 		return errors.New("партия еще не началась")
 	}
 
-	return currentRoom.Game.MoveRobot(playerID, robotID, path)
+	return currentRoom.Game.MoveRobot(
+		playerID,
+		robotID,
+		path,
+		selectedGunnerIDs...,
+	)
 }
 
 // Начало ремонта отсека.

@@ -8,7 +8,7 @@ import (
 	"septikon-online/internal/turns"
 )
 
-// Статус игровой партии
+// GameStatus — состояние игровой партии.
 type GameStatus string
 
 const (
@@ -17,18 +17,21 @@ const (
 	StatusFinished GameStatus = "finished"
 )
 
-// Основная структура партии
+// Game — основная структура игровой партии.
 type Game struct {
 	ID          string          `json:"id"`
 	Status      GameStatus      `json:"status"`
 	Players     []player.Player `json:"players"`
 	Rockets     []rocket.Rocket `json:"rockets"`
+	Satellites  []Satellite     `json:"satellites"`
+	Shields     []EnergyShield  `json:"shields"`
+	Biodrones   []Biodrone      `json:"biodrones"`
 	TurnManager *turns.Manager  `json:"turn"`
 	WinnerID    string          `json:"winnerId,omitempty"`
 	Repairs     []RepairTask    `json:"repairs"`
 }
 
-// Создание новой партии
+// NewGame создаёт новую игровую партию.
 func NewGame(
 	gameID string,
 	player1ID string,
@@ -36,7 +39,6 @@ func NewGame(
 	player2ID string,
 	player2Name string,
 ) (*Game, error) {
-
 	if gameID == "" || player1ID == "" || player2ID == "" {
 		return nil, errors.New("ID игры и игроков не могут быть пустыми")
 	}
@@ -49,32 +51,42 @@ func NewGame(
 		return nil, errors.New("имена игроков не могут быть пустыми")
 	}
 
+	player1, err := player.NewPlayer(player1ID, player1Name)
+	if err != nil {
+		return nil, err
+	}
+
+	player2, err := player.NewPlayer(player2ID, player2Name)
+	if err != nil {
+		return nil, err
+	}
+
 	players := []player.Player{
-		player.NewPlayer(player1ID, player1Name),
-		player.NewPlayer(player2ID, player2Name),
+		player1,
+		player2,
 	}
 
 	turnManager, err := turns.NewManager(
 		[]string{player1ID, player2ID},
 	)
-
 	if err != nil {
 		return nil, err
 	}
 
-	game := &Game{
+	return &Game{
 		ID:          gameID,
 		Status:      StatusPlaying,
 		Players:     players,
 		Rockets:     make([]rocket.Rocket, 0),
+		Satellites:  make([]Satellite, 0),
+		Shields:     make([]EnergyShield, 0),
+		Biodrones:   make([]Biodrone, 0),
 		TurnManager: turnManager,
 		Repairs:     make([]RepairTask, 0),
-	}
-
-	return game, nil
+	}, nil
 }
 
-// Поиск игрока по ID
+// FindPlayer находит игрока по ID.
 func (g *Game) FindPlayer(playerID string) (*player.Player, error) {
 	for i := range g.Players {
 		if g.Players[i].ID == playerID {
@@ -85,10 +97,14 @@ func (g *Game) FindPlayer(playerID string) (*player.Player, error) {
 	return nil, errors.New("игрок не найден")
 }
 
-// Проверка текущего хода
+// CheckTurn проверяет, может ли игрок выполнять действия.
 func (g *Game) CheckTurn(playerID string) error {
 	if g.Status != StatusPlaying {
 		return errors.New("партия не активна")
+	}
+
+	if g.TurnManager == nil {
+		return errors.New("менеджер ходов не инициализирован")
 	}
 
 	if !g.TurnManager.IsPlayerTurn(playerID) {

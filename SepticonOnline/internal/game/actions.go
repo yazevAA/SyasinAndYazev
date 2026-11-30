@@ -2,6 +2,7 @@ package game
 
 import (
 	"errors"
+	"fmt"
 
 	"septikon-online/internal/board"
 	"septikon-online/internal/resources"
@@ -91,13 +92,12 @@ func (g *Game) FindGunner(
 	return nil, errors.New("робот не найден")
 }
 
-// Перемещение робота.
-
 // MoveRobot перемещает робота по допустимому маршруту.
 func (g *Game) MoveRobot(
 	playerID string,
 	robotID string,
 	path []robot.Position,
+	selectedGunnerIDs ...string,
 ) error {
 	if err := g.CheckTurn(playerID); err != nil {
 		return err
@@ -144,8 +144,6 @@ func (g *Game) MoveRobot(
 				return err
 			}
 
-			// Проверяем занятость конечной позиции.
-			// Проверка работает и для поверхности, и для подземных уровней.
 			if pathIndex == len(path)-1 {
 				for _, other := range p.Robots {
 					if other.ID == r.ID || !other.Active {
@@ -158,7 +156,6 @@ func (g *Game) MoveRobot(
 				}
 			}
 
-			// Проверяем доступность поверхности.
 			if position.Level == board.LevelCount {
 				if !p.Station.Surface.Present {
 					return errors.New("поверхность станции недоступна")
@@ -175,18 +172,14 @@ func (g *Game) MoveRobot(
 				return err
 			}
 
-			// Запрещаем вход в склад.
 			if pathIndex > 0 && board.IsStorageCompartment(compartment.Type) {
 				return errors.New("нельзя перемещаться через склад")
 			}
 
-			// Начальную позицию разрешаем покинуть,
-			// даже если отсек повреждён.
 			if pathIndex > 0 && compartment.Damaged {
 				return errors.New("маршрут проходит через разрушенный отсек")
 			}
 
-			// Запрещаем вход в отсек с вражеским биодроном.
 			if pathIndex > 0 && compartment.EnemyBiodrone {
 				return errors.New("маршрут проходит через отсек, занятый вражеским биодроном")
 			}
@@ -196,8 +189,85 @@ func (g *Game) MoveRobot(
 			return err
 		}
 
-		// Сначала проверяем перемещение на копии робота.
-		// Это позволяет не менять исходное состояние при ошибке.
+		destination := path[len(path)-1]
+		var rocketsToLaunch []rocket.Rocket
+		var mineAttack *thermiteMineAttack
+		var satelliteToLaunch *Satellite
+
+		if destination.Level != board.LevelCount {
+			destinationCompartment, err := p.Station.FindCompartmentAt(
+				destination.Level,
+				destination.Position,
+			)
+			if err != nil {
+				return err
+			}
+
+			if destinationCompartment.Kind == board.KindSatellite &&
+				len(selectedGunnerIDs) != 1 {
+				return errors.New("для запуска сателлита необходимо выбрать одного наводчика")
+			}
+		}
+
+		// Выбранный наводчик используется для запуска ракеты
+		// или активации термитной мины.
+		if len(selectedGunnerIDs) > 0 {
+			if destination.Level == board.LevelCount {
+				return errors.New("нельзя активировать боевой модуль с поверхности")
+			}
+
+			destinationCompartment, err := p.Station.FindCompartmentAt(
+				destination.Level,
+				destination.Position,
+			)
+			if err != nil {
+				return err
+			}
+
+			switch {
+			case destinationCompartment.Type == board.CompartmentRocket:
+				rocketsToLaunch, err = g.prepareRocketLaunches(
+					playerID,
+					selectedGunnerIDs,
+				)
+				if err != nil {
+					return err
+				}
+
+			case destinationCompartment.Kind == board.KindThermiteMine:
+				if len(selectedGunnerIDs) != 1 {
+					return errors.New("для термитной мины необходимо выбрать одного наводчика")
+				}
+
+				mineAttack, err = g.prepareThermiteMine(
+					playerID,
+					selectedGunnerIDs[0],
+				)
+				if err != nil {
+					return err
+				}
+
+			case destinationCompartment.Kind == board.KindSatellite:
+				if len(selectedGunnerIDs) != 1 {
+					return errors.New("для запуска сателлита необходимо выбрать одного наводчика")
+				}
+
+				satellite, err := g.prepareSatelliteLaunch(
+					playerID,
+					selectedGunnerIDs[0],
+				)
+				if err != nil {
+					return err
+				}
+
+				satelliteToLaunch = &satellite
+
+			default:
+				return errors.New("выбранный наводчик не подходит для этого отсека")
+			}
+
+		}
+
 		movedRobot := *r
 
 		if err := movedRobot.Move(
@@ -207,12 +277,37 @@ func (g *Game) MoveRobot(
 			return err
 		}
 
-		// Резервируем действие только после успешной проверки перемещения.
+		// Проверяем и списываем ракеты до завершения действия.
+		if len(rocketsToLaunch) > 0 {
+			if err := p.Inventory.Spend(
+				resources.Rocket,
+				len(rocketsToLaunch),
+			); err != nil {
+				return err
+			}
+		}
+
+		// Активируем мину, если игрок выбрал наводчика.
+		if mineAttack != nil {
+			if err := g.applyThermiteMine(playerID, mineAttack); err != nil {
+				return err
+			}
+		}
+
 		if err := g.TurnManager.UseAction(playerID); err != nil {
 			return err
 		}
 
-		// Применяем перемещение после успешного использования действия.
+		if len(rocketsToLaunch) > 0 {
+			g.Rockets = append(g.Rockets, rocketsToLaunch...)
+		}
+
+		if satelliteToLaunch != nil {
+			g.Satellites = append(g.Satellites, *satelliteToLaunch)
+		}
+
+		*r = movedRobot
+
 		*r = movedRobot
 
 		return nil
@@ -221,7 +316,99 @@ func (g *Game) MoveRobot(
 	return errors.New("робот не найден")
 }
 
-// Запуск производства ресурсов в указанном отсеке.
+// prepareRocketLaunches подготавливает ракеты для выбранных наводчиков.
+// Списание ресурсов и добавление ракет выполняются отдельно после проверки перемещения.
+func (g *Game) prepareRocketLaunches(
+	playerID string,
+	gunnerIDs []string,
+) ([]rocket.Rocket, error) {
+	if len(gunnerIDs) == 0 {
+		return nil, nil
+	}
+
+	p, err := g.FindPlayer(playerID)
+	if err != nil {
+		return nil, err
+	}
+
+	if !p.Inventory.Has(resources.Rocket, len(gunnerIDs)) {
+		return nil, errors.New("недостаточно ракет на складе")
+	}
+
+	var targetStation string
+
+	for _, opponent := range g.Players {
+		if opponent.ID != playerID {
+			targetStation = opponent.ID
+			break
+		}
+	}
+
+	if targetStation == "" {
+		return nil, errors.New("целевая станция не найдена")
+	}
+
+	usedIDs := make(map[string]struct{}, len(g.Rockets)+len(gunnerIDs))
+
+	for _, existing := range g.Rockets {
+		usedIDs[existing.ID] = struct{}{}
+	}
+
+	selected := make(map[string]struct{}, len(gunnerIDs))
+	rockets := make([]rocket.Rocket, 0, len(gunnerIDs))
+
+	for _, gunnerID := range gunnerIDs {
+		if gunnerID == "" {
+			return nil, errors.New("ID наводчика не может быть пустым")
+		}
+
+		if _, exists := selected[gunnerID]; exists {
+			return nil, errors.New("один наводчик не может быть выбран несколько раз")
+		}
+
+		selected[gunnerID] = struct{}{}
+
+		gunner, err := g.FindGunner(playerID, gunnerID)
+		if err != nil {
+			return nil, err
+		}
+
+		rocketID := nextRocketID(usedIDs)
+		usedIDs[rocketID] = struct{}{}
+
+		newRocket, err := rocket.NewRocket(
+			rocketID,
+			playerID,
+			playerID,
+			targetStation,
+			gunner.Position.Position,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := newRocket.Launch(); err != nil {
+			return nil, err
+		}
+
+		rockets = append(rockets, newRocket)
+	}
+
+	return rockets, nil
+}
+
+// nextRocketID генерирует свободный идентификатор ракеты.
+func nextRocketID(usedIDs map[string]struct{}) string {
+	for number := 1; ; number++ {
+		id := fmt.Sprintf("rocket-%d", number)
+
+		if _, exists := usedIDs[id]; !exists {
+			return id
+		}
+	}
+}
+
+// StartProduction запускает производство ресурсов в указанном отсеке.
 func (g *Game) StartProduction(
 	playerID string,
 	taskID string,
@@ -255,23 +442,19 @@ func (g *Game) StartProduction(
 		return errors.New("ID производственного отсека не может быть пустым")
 	}
 
-	// Проверяем, существует ли отсек на станции игрока.
 	compartment, err := p.Station.FindCompartment(compartmentID)
 	if err != nil {
 		return err
 	}
 
-	// Производство разрешено только в производственном отсеке.
 	if compartment.Type != board.CompartmentProduction {
 		return errors.New("отсек не предназначен для производства")
 	}
 
-	// Повреждённый отсек использовать нельзя.
 	if compartment.Damaged {
 		return errors.New("производственный отсек повреждён")
 	}
 
-	// Проверяем уникальность задачи.
 	for _, task := range p.ProductionTasks {
 		if task.ID == taskID {
 			return errors.New("задача с таким ID уже существует")
@@ -295,7 +478,7 @@ func (g *Game) StartProduction(
 	return g.TurnManager.UseAction(playerID)
 }
 
-// Получение готовых ресурсов.
+// CollectProduction получает готовые ресурсы.
 func (g *Game) CollectProduction(
 	playerID string,
 	taskID string,
@@ -332,7 +515,7 @@ func (g *Game) CollectProduction(
 	return errors.New("задача добычи не найдена")
 }
 
-// Запуск ракеты.
+// LaunchRocket запускает ракету.
 func (g *Game) LaunchRocket(
 	playerID string,
 	rocketID string,
@@ -341,20 +524,20 @@ func (g *Game) LaunchRocket(
 	distance int,
 	speed int,
 ) error {
-	if err := g.CheckTurn(playerID); err != nil {
-		return err
+	if g.TurnManager == nil {
+		return errors.New("менеджер ходов не инициализирован")
+	}
+
+	if g.TurnManager.Turn.CurrentPlayerID != playerID {
+		return errors.New("сейчас не ход этого игрока")
 	}
 
 	if !g.TurnManager.Turn.DiceRolled {
-		return errors.New("сначала необходимо бросить кубик")
+		return errors.New("сначала нужно бросить кубик")
 	}
 
 	if g.TurnManager.Turn.ActionUsed {
-		return errors.New("действие уже использовано")
-	}
-
-	if rocketID == "" {
-		return errors.New("ID ракеты не может быть пустым")
+		return errors.New("действие в этом ходу уже использовано")
 	}
 
 	for _, existing := range g.Rockets {
@@ -363,18 +546,22 @@ func (g *Game) LaunchRocket(
 		}
 	}
 
-	// Проверяем наличие активного робота-стрелка на поверхности.
-	if _, err := g.FindGunner(playerID, gunnerID); err != nil {
+	gunner, err := g.FindGunner(playerID, gunnerID)
+	if err != nil {
 		return err
 	}
 
-	targetPlayer, err := g.FindPlayer(targetStation)
-	if err != nil {
-		return errors.New("целевая станция не найдена")
+	var targetPlayerExists bool
+
+	for _, p := range g.Players {
+		if p.ID == targetStation {
+			targetPlayerExists = true
+			break
+		}
 	}
 
-	if targetPlayer.ID == playerID {
-		return errors.New("нельзя запускать ракету на свою станцию")
+	if !targetPlayerExists || targetStation == playerID {
+		return errors.New("целевая станция не найдена")
 	}
 
 	newRocket, err := rocket.NewRocket(
@@ -382,8 +569,7 @@ func (g *Game) LaunchRocket(
 		playerID,
 		playerID,
 		targetStation,
-		distance,
-		speed,
+		gunner.Position.Position,
 	)
 	if err != nil {
 		return err
@@ -393,18 +579,21 @@ func (g *Game) LaunchRocket(
 		return err
 	}
 
+	if err := g.TurnManager.UseAction(playerID); err != nil {
+		return err
+	}
+
 	g.Rockets = append(g.Rockets, newRocket)
 
-	return g.TurnManager.UseAction(playerID)
+	return nil
 }
 
-// Обработка игровых процессов в конце хода.
+// AdvanceProcesses обрабатывает игровые процессы в конце хода.
 func (g *Game) AdvanceProcesses() {
 	// Продвижение ракет.
-	for i := range g.Rockets {
-		if g.Rockets[i].Status == rocket.RocketFlying {
-			_ = g.Rockets[i].AdvanceTurn()
-		}
+	if g.TurnManager != nil && g.TurnManager.Turn.DiceRolled {
+		diceResult := g.TurnManager.Turn.DiceResult
+		g.advanceRockets(diceResult)
 	}
 
 	// Продвижение добычи ресурсов.
@@ -422,7 +611,7 @@ func (g *Game) AdvanceProcesses() {
 	g.AdvanceRepairs()
 }
 
-// Завершение хода.
+// EndTurn завершает ход игрока.
 func (g *Game) EndTurn(playerID string) error {
 	if err := g.CheckTurn(playerID); err != nil {
 		return err
@@ -436,9 +625,7 @@ func (g *Game) EndTurn(playerID string) error {
 		return errors.New("необходимо выполнить основное действие")
 	}
 
-	// Продвигаем игровые процессы.
 	g.AdvanceProcesses()
 
-	// Передаём ход следующему игроку.
 	return g.TurnManager.EndTurn(playerID)
 }
