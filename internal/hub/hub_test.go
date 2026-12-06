@@ -90,35 +90,39 @@ func TestOneWaitingGamePerPlayerAndRoomCap(t *testing.T) {
 }
 
 func TestOversizedActionRejected(t *testing.T) {
-	h, a, b := setup(t, store.NewMemory())
+	st := store.NewMemory()
+	h, a, b := setup(t, st)
 	g, _ := h.Create(context.Background(), a, engine.DefaultOptions())
 	h.Join(context.Background(), g.ID, b)
 	sa, _ := h.Attach(context.Background(), g.ID, a)
 	sb, _ := h.Attach(context.Background(), g.ID, b)
 	defer sa.Close()
 	defer sb.Close()
-	first := <-sa.Out
-	side := sa
-	if first.State != nil && first.Type == proto.MsgState {
-		// ходит тот, чья очередь; огромное действие должно быть отклонено до движка
+	// допустимое действие, раздутое лишними полями: движок его бы принял
+	m := <-sa.Out
+	s := decode(t, m)
+	act := s.LegalActions()[0]
+	act.Gunners = make([]int, 5000)
+	sess := sa
+	if s.Active != sa.Side {
+		sess = sb
 	}
-	big := engine.Action{Kind: engine.ActPlace, Gunners: make([]int, 5000)}
-	side.Send(big)
-	sb.Send(big)
-	got := 0
+	sess.Send(act)
 	timeout := time.After(2 * time.Second)
-	for got < 2 {
+	for {
 		select {
-		case m := <-sa.Out:
+		case m := <-sess.Out:
 			if m.Type == proto.MsgReject {
-				got++
+				if ms, _ := st.Moves(context.Background(), g.ID); len(ms) != 0 {
+					t.Fatal("раздутое действие попало в базу")
+				}
+				return
 			}
-		case m := <-sb.Out:
-			if m.Type == proto.MsgReject {
-				got++
+			if m.Type == proto.MsgState && m.Seq > 0 {
+				t.Fatal("раздутое действие принято")
 			}
 		case <-timeout:
-			t.Fatalf("ожидались отказы, получено %d", got)
+			t.Fatal("нет ответа")
 		}
 	}
 }
