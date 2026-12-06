@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"rubezh/internal/ai"
 	e "rubezh/internal/engine"
 )
@@ -25,6 +27,12 @@ func buildScene(g *Game, name string) {
 		g.mode = modeSettings
 	case "lobby":
 		g.openLobby()
+		// для снимка ждём ответ сервера (список партий и рейтинг)
+		select {
+		case j := <-g.jobs:
+			j(g)
+		case <-time.After(5 * time.Second):
+		}
 	case "setup":
 		g.startMatch(true)
 	case "start", "select":
