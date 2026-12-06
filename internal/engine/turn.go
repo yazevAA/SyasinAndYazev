@@ -262,5 +262,3 @@ func (s *State) endTurn() []Event {
 	s.Active = s.Active.Other()
 	return append(evs, s.startTurn()...)
 }
-
-

@@ -7,7 +7,9 @@ func (s *State) Activation() (pieceID int, m Module, station Side, ok bool) {
 }
 
 // GunnerTargets возвращает возможные цели наводчика в линии y для шпионажа и перехвата.
-func (s *State) GunnerTargets(m Module, station Side, y int) []int { return s.gunnerTargets(m, station, y) }
+func (s *State) GunnerTargets(m Module, station Side, y int) []int {
+	return s.gunnerTargets(m, station, y)
+}
 
 // EnemyBios возвращает ID вражеских биодронов на станции side.
 func (s *State) EnemyBios(side Side) []int { return s.enemyBios(side) }
