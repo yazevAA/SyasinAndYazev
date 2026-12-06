@@ -59,8 +59,10 @@ func clientIP(r *http.Request) string {
 
 // rateLimit ограничивает все запросы и отдельно, строже, регистрацию игроков.
 func rateLimit(next http.Handler) http.Handler {
-	general := newLimiter(30, 60)       // 30 запросов в секунду, запас 60
-	register := newLimiter(10.0/60, 10) // 10 регистраций в минуту
+	general := newLimiter(30, 60) // 30 запросов в секунду, запас 60
+	// за пробросом портов Windows все внешние клиенты видны с одного адреса,
+	// поэтому лимит регистраций с запасом на целую группу игроков
+	register := newLimiter(30.0/60, 20) // 30 регистраций в минуту, запас 20
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip, now := clientIP(r), time.Now()
 		if !general.allow(ip, now) || (r.Method == http.MethodPost && r.URL.Path == "/api/players" && !register.allow(ip, now)) {

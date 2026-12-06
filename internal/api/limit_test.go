@@ -12,14 +12,14 @@ import (
 func TestRegistrationRateLimited(t *testing.T) {
 	e := newEnv(t)
 	limited := 0
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 30; i++ {
 		code := e.call(t, "POST", "/api/players", "", proto.RegisterRequest{Name: fmt.Sprintf("Игрок%d", i)}, nil)
 		if code == http.StatusTooManyRequests {
 			limited++
 		}
 	}
 	if limited == 0 {
-		t.Fatal("15 регистраций подряд с одного адреса должны упереться в ограничение")
+		t.Fatal("30 регистраций подряд с одного адреса должны упереться в ограничение")
 	}
 }
 
