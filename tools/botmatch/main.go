@@ -1,7 +1,7 @@
 // Команда botmatch играет партию двумя ботами через игровой сервер.
 // Нужна для сквозной проверки развёрнутого сервера и для демонстрации.
 //
-//	go run ./tools/botmatch -server 192.168.3.5:8095 -lull 40
+//	go run ./tools/botmatch -server 170.168.13.61:8095 -lull 40
 package main
 
 import (

@@ -8,7 +8,7 @@ import (
 )
 
 // DefaultServer — адрес сервера по умолчанию.
-const DefaultServer = "192.168.3.5:8095"
+const DefaultServer = "170.168.13.61:8095"
 
 // Settings — локальные настройки сетевой игры (JSON-файл).
 type Settings struct {
