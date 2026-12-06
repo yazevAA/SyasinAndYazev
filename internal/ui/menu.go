@@ -15,8 +15,9 @@ func (g *Game) menuButtons() {
 		label string
 		f     func()
 	}{
-		{"Играть против бота (за синих)", func() { g.startMatch(true) }},
-		{"Играть вдвоём за одним компьютером", func() { g.startMatch(false) }},
+		{"Играть против бота (за синих)", func() { g.leaveNet(); g.startMatch(true) }},
+		{"Играть вдвоём за одним компьютером", func() { g.leaveNet(); g.startMatch(false) }},
+		{"Игра по сети", func() { g.openLobby() }},
 		{"Правила", func() { g.mode = modeHelp }},
 		{"Настройки", func() { g.mode = modeSettings }},
 		{"Выход", func() { quitRequested = true }},

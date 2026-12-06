@@ -23,6 +23,8 @@ func buildScene(g *Game, name string) {
 		g.mode = modeHelp
 	case "settings":
 		g.mode = modeSettings
+	case "lobby":
+		g.openLobby()
 	case "setup":
 		g.startMatch(true)
 	case "start", "select":

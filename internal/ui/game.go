@@ -6,11 +6,13 @@ import (
 	"image/png"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"rubezh/internal/ai"
+	"rubezh/internal/client"
 	e "rubezh/internal/engine"
 )
 
@@ -21,6 +23,7 @@ const (
 	modePlay
 	modeHelp
 	modeSettings
+	modeLobby
 )
 
 // Config — параметры запуска.
@@ -49,27 +52,31 @@ type selection struct {
 
 // Game реализует ebiten.Game.
 type Game struct {
-	cfg      Config
-	mode     mode
-	st       *e.State
-	vsBot    bool
-	human    e.Side
-	bots     [2]*ai.Bot
-	helper   *ai.Bot
-	level    ai.Level
-	opts     e.Options
-	sel      selection
-	log      []logLine
-	anims    []anim
-	botTimer float64
-	autoT    float64
-	errMsg   string
-	hover    e.Pos
-	hoverOK  bool
-	canvas   *ebiten.Image
-	frames   int
-	buttons  []button
-	games    uint64
+	cfg          Config
+	mode         mode
+	st           *e.State
+	vsBot        bool
+	human        e.Side
+	bots         [2]*ai.Bot
+	helper       *ai.Bot
+	level        ai.Level
+	opts         e.Options
+	sel          selection
+	log          []logLine
+	anims        []anim
+	botTimer     float64
+	autoT        float64
+	errMsg       string
+	hover        e.Pos
+	hoverOK      bool
+	canvas       *ebiten.Image
+	frames       int
+	buttons      []button
+	games        uint64
+	jobs         chan job
+	lobby        *lobby
+	net          *netGame
+	settingsPath string
 }
 
 // NewGame создаёт игру (окно не требуется до RunGame).
@@ -77,7 +84,7 @@ func NewGame(cfg Config) *Game {
 	if cfg.Seed == 0 {
 		cfg.Seed = 1
 	}
-	g := &Game{cfg: cfg, mode: modeMenu, level: ai.Normal, opts: e.DefaultOptions(), human: e.SideA}
+	g := &Game{cfg: cfg, mode: modeMenu, level: ai.Normal, opts: e.DefaultOptions(), human: e.SideA, jobs: make(chan job, 64), settingsPath: client.SettingsPath()}
 	g.sel.piece = -1
 	if cfg.Scene != "" {
 		buildScene(g, cfg.Scene)
@@ -111,7 +118,13 @@ func (g *Game) helperBot() *ai.Bot {
 }
 
 func (g *Game) humanTurn() bool {
-	return g.mode == modePlay && g.st != nil && g.st.Phase != e.PhOver && g.bots[g.st.Active] == nil
+	if g.mode != modePlay || g.st == nil || g.st.Phase == e.PhOver {
+		return false
+	}
+	if g.net != nil {
+		return g.st.Active == g.net.side && !g.net.waiting && g.net.conn != nil
+	}
+	return g.bots[g.st.Active] == nil
 }
 
 func (g *Game) pushLog(l logLine) {
@@ -126,6 +139,10 @@ func (g *Game) pushLog(l logLine) {
 
 // apply применяет действие и запускает анимации.
 func (g *Game) apply(a e.Action) {
+	if g.net != nil {
+		g.netSend(a)
+		return
+	}
 	evs, err := g.st.Apply(a)
 	if err != nil {
 		g.errMsg = err.Error()
@@ -146,6 +163,11 @@ func (g *Game) syncSelection() {
 
 // step продвигает время: анимации, ходы бота, автоматическое завершение хода.
 func (g *Game) step(dt float64) {
+	g.drainJobs()
+	g.pollNet()
+	if g.mode == modeLobby && g.lobby != nil && time.Since(g.lobby.lastPoll) > 3*time.Second {
+		g.netRefresh()
+	}
 	g.tickAnims(dt)
 	if g.mode != modePlay || g.st == nil || g.st.Phase == e.PhOver || len(g.anims) > 0 {
 		return
@@ -156,6 +178,9 @@ func (g *Game) step(dt float64) {
 			g.botTimer = 0
 			g.apply(b.Choose(g.st))
 		}
+		return
+	}
+	if !g.humanTurn() {
 		return
 	}
 	la := g.st.LegalActions()
@@ -196,9 +221,15 @@ func (g *Game) Update() error {
 				return g.quitIfRequested()
 			}
 		}
+		if g.mode == modeLobby && g.clickLobbyField(mx, my) {
+			return nil
+		}
 		if g.mode == modePlay && g.hoverOK && g.humanTurn() && len(g.anims) == 0 {
 			g.handleClick(g.hover)
 		}
+	}
+	if g.mode == modeLobby {
+		g.typeLobby()
 	}
 	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
 		g.syncSelection()
@@ -237,6 +268,8 @@ func (g *Game) Draw(screen *ebiten.Image) {
 		g.drawHelp(c)
 	case modeSettings:
 		g.drawSettings(c)
+	case modeLobby:
+		g.drawLobby(c)
 	case modePlay:
 		g.drawBoard(c)
 		g.drawAnims(c)

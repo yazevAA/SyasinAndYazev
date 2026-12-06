@@ -199,6 +199,9 @@ func (g *Game) layoutButtons() {
 	case modeHelp, modeSettings:
 		g.subButtons()
 		return
+	case modeLobby:
+		g.lobbyButtons()
+		return
 	}
 	add := func(label string, f func(), active bool) {
 		y := 470 + 34*len(g.buttons)
@@ -210,6 +213,10 @@ func (g *Game) layoutButtons() {
 	}
 	s := g.st
 	if s.Phase == e.PhOver {
+		if g.net != nil {
+			add("В лобби", func() { g.leaveNet(); g.openLobby() }, false)
+			return
+		}
 		add("Новая партия", func() { g.startMatch(g.vsBot) }, false)
 		return
 	}
@@ -266,6 +273,17 @@ func (g *Game) phaseHint() string {
 		return "Партия окончена."
 	}
 	if !g.humanTurn() {
+		if g.net != nil {
+			switch {
+			case g.net.conn == nil:
+				return "Нет связи с сервером..."
+			case g.net.waiting:
+				return "Отправили ход, ждём сервер..."
+			case !g.net.oppOnline:
+				return "Соперник не в сети. Если он не вернётся за 5 минут, партия будет отменена."
+			}
+			return "Ходит соперник..."
+		}
 		return "Ходит бот..."
 	}
 	switch s.Phase {
