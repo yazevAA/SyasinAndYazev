@@ -14,8 +14,9 @@ for i in $(seq 1 30); do
     echo
     echo "развёрнуто: $IMAGE_TAG"
     docker image prune -f >/dev/null
-    if [ "${SMOKE:-1}" = "1" ]; then
-      # сквозная проверка: два бота играют короткую партию через сервер
+    if [ "${SMOKE:-0}" = "1" ]; then
+      # сквозная проверка (SMOKE=1): два бота играют короткую партию через сервер;
+      # боты регистрируются как игроки, поэтому по умолчанию проверка выключена
       PROXY="$(grep -E '^BUILD_PROXY=' deploy/.env | cut -d= -f2- || true)"
       docker run --rm --network host -e HTTPS_PROXY="$PROXY" -e HTTP_PROXY="$PROXY" \
         -v "$PWD":/src -v rubezh-gocache:/root/go -w /src golang:1.27-alpine \
