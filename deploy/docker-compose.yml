@@ -17,6 +17,7 @@ x-go-service: &go-service
 services:
   postgres:
     image: postgres:17-alpine
+    pull_policy: missing
     restart: unless-stopped
     environment:
       POSTGRES_DB: rubezh
@@ -32,6 +33,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
+    pull_policy: missing
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: rubezh
@@ -49,7 +51,10 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
-      args: { TARGET: server }
+      args:
+        TARGET: server
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
     image: rubezh-server:${IMAGE_TAG:-local}
     environment:
       <<: *go-env
@@ -63,7 +68,10 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
-      args: { TARGET: stats }
+      args:
+        TARGET: stats
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
     image: rubezh-stats:${IMAGE_TAG:-local}
     environment:
       <<: *go-env

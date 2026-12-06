@@ -194,3 +194,9 @@ func (c *Conn) Close() {
 	c.ws.Close(websocket.StatusNormalClosure, "")
 	c.cancel()
 }
+
+// GameByID возвращает сведения о партии.
+func GameByID(ctx context.Context, c *Client, id string) (proto.Game, error) {
+	var g proto.Game
+	return g, c.do(ctx, "GET", "/api/games/"+url.PathEscape(id), nil, &g)
+}
