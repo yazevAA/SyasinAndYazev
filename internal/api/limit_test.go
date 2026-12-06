@@ -26,13 +26,13 @@ func TestRegistrationRateLimited(t *testing.T) {
 func TestGeneralRateLimit(t *testing.T) {
 	e := newEnv(t)
 	limited := 0
-	for i := 0; i < 120; i++ {
+	for i := 0; i < 400; i++ {
 		if e.call(t, "GET", "/api/health", "", nil, nil) == http.StatusTooManyRequests {
 			limited++
 		}
 	}
 	if limited == 0 {
-		t.Fatal("120 запросов подряд должны упереться в ограничение")
+		t.Fatal("400 запросов подряд должны упереться в ограничение")
 	}
 }
 

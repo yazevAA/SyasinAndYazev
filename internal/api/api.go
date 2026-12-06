@@ -59,12 +59,26 @@ func New(st store.Store, h *hub.Hub, pub broker.Publisher) http.Handler {
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		next.ServeHTTP(w, r)
-		if !strings.HasPrefix(r.URL.Path, "/swagger/") {
-			log.Printf("%s %s %v", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
+		rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		if !strings.HasPrefix(r.URL.Path, "/swagger/") && rec.code != http.StatusTooManyRequests {
+			log.Printf("%s %s %d %v", r.Method, r.URL.Path, rec.code, time.Since(start).Round(time.Millisecond))
 		}
 	})
 }
+
+// statusRecorder запоминает код ответа для журнала; Hijack нужен WebSocket.
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	s.code = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -200,14 +214,22 @@ func (s *Server) createGame(w http.ResponseWriter, r *http.Request, p store.Play
 	opt := engine.DefaultOptions()
 	opt.BeginnerWin = req.BeginnerWin
 	if req.LullLimit != nil {
-		if *req.LullLimit < 0 || *req.LullLimit > 500 {
-			writeErr(w, http.StatusBadRequest, "lull_limit от 0 до 500")
+		// в сетевой партии лимит затишья обязателен, иначе партия может не кончиться
+		if *req.LullLimit < 1 || *req.LullLimit > 500 {
+			writeErr(w, http.StatusBadRequest, "lull_limit от 1 до 500")
 			return
 		}
 		opt.LullLimit = *req.LullLimit
 	}
 	g, err := s.hub.Create(r.Context(), p, opt)
-	if err != nil {
+	switch {
+	case errors.Is(err, hub.ErrHasWaiting):
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, hub.ErrServerFull):
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+		return
+	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -253,6 +275,14 @@ func (s *Server) moves(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ms)
 }
 
+// Параметры WebSocket.
+var (
+	wsReadTimeout = 45 * time.Second // клиент шлёт ping каждые 15 с
+	wsReadLimit   = int64(16 << 10)  // один кадр не больше 16 КБ
+	wsActionRate  = 20.0             // действий в секунду на соединение
+	wsActionBurst = 40
+)
+
 // ws подключает игрока к партии: читает действия, пишет состояние.
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.playerFromToken(r.Context(), r.URL.Query().Get("token"))
@@ -260,7 +290,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "неверный токен")
 		return
 	}
-	sess, err := s.hub.Attach(r.PathValue("id"), p)
+	sess, err := s.hub.Attach(r.Context(), r.PathValue("id"), p)
 	switch {
 	case errors.Is(err, hub.ErrNoGame), errors.Is(err, hub.ErrGameIsOver):
 		writeErr(w, http.StatusNotFound, "партия не идёт")
@@ -272,25 +302,39 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	defer sess.Close()
+	defer sess.Close() // выполняется последним: после завершения чтения
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
 	}
-	defer c.CloseNow()
+	c.SetReadLimit(wsReadLimit)
 	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
 	pong := make(chan struct{}, 1)
+	readerDone := make(chan struct{})
+	defer func() {
+		cancel()
+		c.CloseNow()
+		<-readerDone // все действия сессии отправлены до её закрытия
+	}()
 	// чтение: действия игрока
 	go func() {
+		defer close(readerDone)
 		defer cancel()
+		lim := newLimiter(wsActionRate, wsActionBurst)
 		for {
+			rctx, rcancel := context.WithTimeout(ctx, wsReadTimeout)
 			var m proto.ClientMsg
-			if err := wsjson.Read(ctx, c, &m); err != nil {
-				return
+			err := wsjson.Read(rctx, c, &m)
+			rcancel()
+			if err != nil {
+				return // обрыв, молчание дольше wsReadTimeout или слишком большой кадр
 			}
 			switch m.Type {
 			case proto.MsgAction:
+				if !lim.allow("", time.Now()) {
+					c.Close(websocket.StatusPolicyViolation, "слишком много действий")
+					return
+				}
 				if m.Action != nil {
 					sess.Send(*m.Action)
 				}
@@ -303,6 +347,11 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	// запись: состояние партии
+	write := func(m proto.ServerMsg) error {
+		wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
+		defer wcancel()
+		return wsjson.Write(wctx, c, m)
+	}
 	for {
 		select {
 		case m, ok := <-sess.Out:
@@ -310,16 +359,26 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				c.Close(websocket.StatusNormalClosure, "партия окончена")
 				return
 			}
-			wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
-			err := wsjson.Write(wctx, c, m)
-			wcancel()
-			if err != nil {
+			if write(m) != nil {
 				return
 			}
 		case <-pong:
-			wsjson.Write(ctx, c, proto.ServerMsg{Type: proto.MsgPong, Side: int(sess.Side)})
+			if write(proto.ServerMsg{Type: proto.MsgPong, Side: int(sess.Side)}) != nil {
+				return
+			}
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// NewHTTPServer создаёт HTTP-сервер с таймаутами (WebSocket сам следит за своими сроками).
+func NewHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 }

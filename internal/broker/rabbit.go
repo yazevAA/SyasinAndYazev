@@ -27,8 +27,10 @@ type Rabbit struct {
 }
 
 // NewRabbit запускает публикатор с буфером на buf событий.
-func NewRabbit(url string, buf int) *Rabbit {
-	r := &Rabbit{url: url, queue: make(chan proto.Event, buf), done: make(chan struct{}), logf: log.Printf}
+func NewRabbit(url string, buf int) *Rabbit { return newRabbit(url, buf, log.Printf) }
+
+func newRabbit(url string, buf int, logf func(string, ...any)) *Rabbit {
+	r := &Rabbit{url: url, queue: make(chan proto.Event, buf), done: make(chan struct{}), logf: logf}
 	r.wg.Add(1)
 	go r.loop()
 	return r

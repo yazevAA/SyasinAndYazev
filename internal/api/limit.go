@@ -3,6 +3,7 @@ package api
 import (
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -57,15 +58,35 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+// limitKey возвращает ключ ограничения: токен игрока, если он есть, иначе адрес.
+// За пробросом портов Windows все внешние клиенты видны с одного адреса,
+// поэтому запросы с токеном считаются по игроку, а анонимные получают общий, более щедрый запас.
+func limitKey(r *http.Request) (key string, anonymous bool) {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if tok == "" {
+		tok = r.URL.Query().Get("token")
+	}
+	if tok != "" {
+		return "t:" + tok, false
+	}
+	return "ip:" + clientIP(r), true
+}
+
 // rateLimit ограничивает все запросы и отдельно, строже, регистрацию игроков.
 func rateLimit(next http.Handler) http.Handler {
-	general := newLimiter(30, 60) // 30 запросов в секунду, запас 60
+	player := newLimiter(30, 60) // 30 запросов в секунду, запас 60
+	anon := newLimiter(100, 200) // анонимные запросы (лобби, рейтинг, health)
 	// за пробросом портов Windows все внешние клиенты видны с одного адреса,
 	// поэтому лимит регистраций с запасом на целую группу игроков
 	register := newLimiter(30.0/60, 20) // 30 регистраций в минуту, запас 20
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip, now := clientIP(r), time.Now()
-		if !general.allow(ip, now) || (r.Method == http.MethodPost && r.URL.Path == "/api/players" && !register.allow(ip, now)) {
+		key, anonymous := limitKey(r)
+		now := time.Now()
+		lim := player
+		if anonymous {
+			lim = anon
+		}
+		if !lim.allow(key, now) || (r.Method == http.MethodPost && r.URL.Path == "/api/players" && !register.allow(clientIP(r), now)) {
 			w.Header().Set("Retry-After", "60")
 			writeErr(w, http.StatusTooManyRequests, "слишком много запросов, подождите")
 			return

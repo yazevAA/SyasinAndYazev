@@ -55,6 +55,11 @@ func main() {
 		log.Print("хранилище: память (DATABASE_URL не задан)")
 	}
 	defer st.Close()
+	if n, err := st.AbortStale(ctx); err != nil {
+		log.Printf("не удалось закрыть прерванные партии: %v", err)
+	} else if n > 0 {
+		log.Printf("партий, прерванных перезапуском: %d", n)
+	}
 
 	var pub broker.Publisher = broker.Nop{}
 	if url := config.Get(cfg, "AMQP_URL", ""); url != "" {
@@ -65,7 +70,7 @@ func main() {
 
 	h := hub.New(ctx, st, pub)
 	addr := config.Get(cfg, "RUBEZH_ADDR", ":8095")
-	srv := &http.Server{Addr: addr, Handler: api.New(st, h, pub), ReadHeaderTimeout: 10 * time.Second}
+	srv := api.NewHTTPServer(addr, api.New(st, h, pub))
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)

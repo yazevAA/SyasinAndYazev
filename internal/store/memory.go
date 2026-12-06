@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"time"
 
 	"rubezh/internal/proto"
 )
@@ -162,6 +163,21 @@ func (m *Memory) ApplyResult(_ context.Context, gameID string, rate RateFunc) (b
 	}
 	g.Rated = true
 	return true, nil
+}
+
+func (m *Memory) AbortStale(context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	now := time.Now().UTC()
+	for _, g := range m.games {
+		if g.Status == proto.StatusWaiting || g.Status == proto.StatusPlaying {
+			g.Status = proto.StatusAborted
+			g.FinishedAt = &now
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (m *Memory) Ping(context.Context) error { return nil }

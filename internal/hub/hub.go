@@ -26,6 +26,14 @@ var (
 	ErrOwnGame    = errors.New("нельзя играть с самим собой")
 	ErrNotInGame  = errors.New("вы не участник этой партии")
 	ErrGameIsOver = errors.New("партия окончена")
+	ErrHasWaiting = errors.New("у вас уже есть партия, ожидающая соперника")
+	ErrServerFull = errors.New("сервер переполнен, попробуйте позже")
+)
+
+// Пределы, защищающие сервер.
+var (
+	MaxRooms   = 200   // партий в памяти одновременно
+	MaxActions = 20000 // действий в одной партии
 )
 
 // Таймауты партии.
@@ -37,16 +45,17 @@ var (
 
 // Hub хранит активные партии.
 type Hub struct {
-	store store.Store
-	pub   broker.Publisher
-	mu    sync.Mutex
-	rooms map[string]*room
-	ctx   context.Context
+	store   store.Store
+	pub     broker.Publisher
+	mu      sync.Mutex
+	rooms   map[string]*room
+	waiting map[string]string // игрок → его ожидающая партия
+	ctx     context.Context
 }
 
 // New создаёт хаб. Партии живут, пока не отменён ctx.
 func New(ctx context.Context, st store.Store, pub broker.Publisher) *Hub {
-	return &Hub{store: st, pub: pub, rooms: map[string]*room{}, ctx: ctx}
+	return &Hub{store: st, pub: pub, rooms: map[string]*room{}, waiting: map[string]string{}, ctx: ctx}
 }
 
 func newID() string {
@@ -63,13 +72,26 @@ func newSeed() uint64 {
 
 // Create создаёт партию; создатель играет синими.
 func (h *Hub) Create(ctx context.Context, p store.Player, opt engine.Options) (proto.Game, error) {
+	h.mu.Lock()
+	if _, ok := h.waiting[p.Name]; ok {
+		h.mu.Unlock()
+		return proto.Game{}, ErrHasWaiting
+	}
+	if len(h.rooms) >= MaxRooms {
+		h.mu.Unlock()
+		return proto.Game{}, ErrServerFull
+	}
+	h.waiting[p.Name] = "" // бронь до записи в базу
+	h.mu.Unlock()
 	rec := store.GameRecord{Game: proto.Game{ID: newID(), Status: proto.StatusWaiting, PlayerA: p.Name, Options: opt, CreatedAt: time.Now().UTC()}, Seed: newSeed()}
 	if err := h.store.CreateGame(ctx, rec); err != nil {
+		h.clearWaiting(p.Name)
 		return proto.Game{}, err
 	}
 	r := newRoom(h, rec)
 	h.mu.Lock()
 	h.rooms[rec.ID] = r
+	h.waiting[p.Name] = rec.ID
 	h.mu.Unlock()
 	go r.run()
 	h.publish(proto.Event{Type: proto.EvGameCreated, GameID: rec.ID, PlayerA: p.Name, Text: p.Name + " создал партию"})
@@ -89,6 +111,17 @@ func (h *Hub) room(id string) (*room, error) {
 func (h *Hub) drop(id string) {
 	h.mu.Lock()
 	delete(h.rooms, id)
+	for name, gid := range h.waiting {
+		if gid == id {
+			delete(h.waiting, name)
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hub) clearWaiting(name string) {
+	h.mu.Lock()
+	delete(h.waiting, name)
 	h.mu.Unlock()
 }
 
@@ -105,6 +138,8 @@ func (h *Hub) Join(ctx context.Context, id string, p store.Player) (proto.Game, 
 	select {
 	case res := <-reply:
 		return res.game, res.err
+	case <-r.done:
+		return proto.Game{}, ErrGameIsOver
 	case <-ctx.Done():
 		return proto.Game{}, ctx.Err()
 	}
@@ -125,7 +160,7 @@ func (s *Session) Send(a engine.Action) { s.r.send(cmdAction{side: s.Side, actio
 func (s *Session) Close() { s.r.send(cmdDetach{side: s.Side, out: s.out}) }
 
 // Attach подключает игрока к его партии. Первым сообщением придёт текущее состояние.
-func (h *Hub) Attach(id string, p store.Player) (*Session, error) {
+func (h *Hub) Attach(ctx context.Context, id string, p store.Player) (*Session, error) {
 	r, err := h.room(id)
 	if err != nil {
 		return nil, err
@@ -135,7 +170,14 @@ func (h *Hub) Attach(id string, p store.Player) (*Session, error) {
 	if !r.send(cmdAttach{player: p, out: out, reply: reply}) {
 		return nil, ErrGameIsOver
 	}
-	res := <-reply
+	var res attachReply
+	select {
+	case res = <-reply:
+	case <-r.done:
+		return nil, ErrGameIsOver
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if res.err != nil {
 		return nil, res.err
 	}

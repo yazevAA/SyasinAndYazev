@@ -54,6 +54,7 @@ type room struct {
 	outs     [2][]chan proto.ServerMsg
 	lastSeen [2]time.Time
 	lastEvs  []engine.Event
+	warned   bool // предупреждение о медленном клиенте уже в логе
 }
 
 func newRoom(h *Hub, rec store.GameRecord) *room {
@@ -74,6 +75,17 @@ func (r *room) send(c any) bool {
 func (r *room) run() {
 	defer close(r.done)
 	defer r.h.drop(r.rec.ID)
+	defer func() {
+		if rec := recover(); rec != nil {
+			// ошибка в одной партии не должна ронять сервер
+			log.Printf("room %s: внутренняя ошибка: %v", r.rec.ID, rec)
+			func() {
+				defer func() { recover() }()
+				r.abort("внутренняя ошибка сервера")
+			}()
+			r.closeAll()
+		}
+	}()
 	tick := time.NewTicker(tickEvery)
 	defer tick.Stop()
 	for {
@@ -116,6 +128,7 @@ func (r *room) join(p store.Player) joinReply {
 	}
 	r.rec.PlayerB = p.Name
 	r.rec.Status = proto.StatusPlaying
+	r.h.clearWaiting(r.rec.PlayerA)
 	r.st = engine.New(r.rec.Options, r.rec.Seed)
 	r.lastSeen[1] = time.Now()
 	ctx, cancel := r.ctx()
@@ -189,12 +202,30 @@ func (r *room) broadcast() {
 	}
 }
 
+// registered сообщает, что канал сессии ещё подключён (в закрытые каналы не пишем).
+func (r *room) registered(out chan proto.ServerMsg) bool {
+	for side := 0; side < 2; side++ {
+		for _, o := range r.outs[side] {
+			if o == out {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // push не блокирует актор: медленный клиент теряет сообщение, но следующее состояние всё равно полное.
 func (r *room) push(out chan proto.ServerMsg, m proto.ServerMsg) {
+	if !r.registered(out) {
+		return // сессия уже отключена, её канал закрыт
+	}
 	select {
 	case out <- m:
 	default:
-		log.Printf("room %s: клиент не успевает, сообщение пропущено", r.rec.ID)
+		if !r.warned {
+			r.warned = true
+			log.Printf("room %s: клиент не успевает, сообщения пропускаются", r.rec.ID)
+		}
 	}
 }
 
@@ -214,6 +245,10 @@ func (r *room) action(side engine.Side, a engine.Action, out chan proto.ServerMs
 	}
 	if r.st.Active != side {
 		r.reject(out, side, fmt.Errorf("сейчас ход соперника"))
+		return
+	}
+	if len(a.Gunners) > 32 || len(a.Targets) > 32 || len(a.Cells) > 8 {
+		r.reject(out, side, fmt.Errorf("слишком большое действие"))
 		return
 	}
 	evs, err := r.st.Apply(a)
@@ -240,8 +275,12 @@ func (r *room) action(side engine.Side, a engine.Action, out chan proto.ServerMs
 	}
 	act := a
 	r.h.publish(proto.Event{Type: proto.EvGameMove, GameID: r.rec.ID, Seq: r.seq, Side: int(side), Action: &act, Text: text})
-	if r.st.Phase == engine.PhOver {
+	switch {
+	case r.st.Phase == engine.PhOver:
 		r.finish()
+	case r.seq >= MaxActions:
+		r.abort(fmt.Sprintf("партия превысила %d действий", MaxActions))
+		return
 	}
 	r.broadcast()
 }

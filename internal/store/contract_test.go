@@ -129,3 +129,19 @@ func runContract(t *testing.T, mk func(t *testing.T) Store) {
 func TestMemoryContract(t *testing.T) {
 	runContract(t, func(t *testing.T) Store { return NewMemory() })
 }
+
+func TestMemoryAbortStale(t *testing.T) { abortStaleContract(t, NewMemory()) }
+
+func abortStaleContract(t *testing.T, s Store) {
+	ctx := context.Background()
+	id := fmt.Sprintf("st%d", time.Now().UnixNano()%1_000_000_000)
+	s.CreateGame(ctx, GameRecord{Game: proto.Game{ID: id, Status: proto.StatusPlaying, PlayerA: "x", CreatedAt: time.Now().UTC()}})
+	n, err := s.AbortStale(ctx)
+	if err != nil || n < 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	g, _ := s.GetGame(ctx, id)
+	if g.Status != proto.StatusAborted || g.FinishedAt == nil {
+		t.Fatalf("%+v", g)
+	}
+}

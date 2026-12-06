@@ -53,6 +53,10 @@ type Store interface {
 	// Повторный вызов для той же партии ничего не меняет и возвращает applied=false.
 	ApplyResult(ctx context.Context, gameID string, rate RateFunc) (applied bool, err error)
 
+	// AbortStale помечает отменёнными партии, оставшиеся ожидающими или идущими
+	// (после перезапуска сервера партии в памяти теряются).
+	AbortStale(ctx context.Context) (int, error)
+
 	Ping(ctx context.Context) error
 	Close()
 }

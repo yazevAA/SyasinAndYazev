@@ -248,5 +248,13 @@ func (p *Postgres) ApplyResult(ctx context.Context, gameID string, rate RateFunc
 	return true, tx.Commit(ctx)
 }
 
+func (p *Postgres) AbortStale(ctx context.Context) (int, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE games SET status = 'aborted', finished_at = now() WHERE status IN ('waiting', 'playing')`)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (p *Postgres) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 func (p *Postgres) Close()                         { p.pool.Close() }

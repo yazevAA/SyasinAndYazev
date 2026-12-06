@@ -33,8 +33,7 @@ func TestShardStable(t *testing.T) {
 }
 
 func TestRabbitBufferNeverBlocks(t *testing.T) {
-	r := NewRabbit("amqp://guest:guest@127.0.0.1:1/", 2) // недоступный брокер
-	r.logf = func(string, ...any) {}
+	r := newRabbit("amqp://guest:guest@127.0.0.1:1/", 2, func(string, ...any) {}) // недоступный брокер
 	start := time.Now()
 	for i := 0; i < 100; i++ {
 		r.Publish(context.Background(), proto.Event{Type: proto.EvGameMove})

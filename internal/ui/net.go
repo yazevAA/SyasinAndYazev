@@ -235,7 +235,13 @@ func (g *Game) netConnect(cl *client.Client, id string) {
 				if g.lobby != nil {
 					g.lobby.status = g.errMsg
 				}
+				if n.status == proto.StatusPlaying || n.status == proto.StatusWaiting {
+					g.reconnect() // следующая попытка, не больше пяти подряд
+				}
 				return
+			}
+			if n.conn != nil {
+				n.conn.Close()
 			}
 			n.conn, n.lost = conn, false
 		}
@@ -282,8 +288,9 @@ func (g *Game) reconnect() {
 	}
 	n.retries++
 	g.errMsg = "Связь потеряна, переподключение..."
+	wait := time.Duration(n.retries) * 2 * time.Second
 	g.runJob(func() job {
-		time.Sleep(2 * time.Second)
+		time.Sleep(wait)
 		return func(g *Game) {
 			if g.net == n {
 				g.netConnect(n.cl, n.gameID)

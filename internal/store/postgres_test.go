@@ -20,4 +20,10 @@ func TestPostgresContract(t *testing.T) {
 		t.Cleanup(p.Close)
 		return p
 	})
+	p, err := OpenPostgres(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	abortStaleContract(t, p)
 }
