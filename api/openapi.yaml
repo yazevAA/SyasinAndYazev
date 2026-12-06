@@ -5,6 +5,7 @@ info:
   description: |
     API сервера пошаговой тактики «Урановый рубеж».
     Игрок регистрируется и получает токен. Токен передаётся в заголовке `Authorization: Bearer <token>`.
+    С одного адреса принимается до 30 запросов в секунду и до 10 регистраций в минуту; сверх этого сервер отвечает 429.
     Ходы идут по WebSocket `/ws/games/{id}?token=<token>`: клиент шлёт `{"type":"action","action":{...}}`,
     сервер после каждого принятого действия рассылает обоим игрокам `{"type":"state", ...}` с полным состоянием партии.
 servers:
@@ -114,6 +115,7 @@ paths:
               schema: { $ref: '#/components/schemas/RegisterResponse' }
         "400": { description: неверное имя, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         "409": { description: имя занято, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        "429": { description: слишком много регистраций с одного адреса }
   /api/players/{name}:
     get:
       tags: [Игроки]

@@ -1,0 +1,73 @@
+package api
+
+import (
+	"net"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// limiter — ограничение частоты запросов по адресу клиента (ведро с жетонами).
+type limiter struct {
+	mu      sync.Mutex
+	rate    float64 // жетонов в секунду
+	burst   float64
+	buckets map[string]*bucket
+}
+
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+func newLimiter(perSec float64, burst int) *limiter {
+	return &limiter{rate: perSec, burst: float64(burst), buckets: map[string]*bucket{}}
+}
+
+// allow тратит жетон адреса key, если он есть.
+func (l *limiter) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	if !ok {
+		if len(l.buckets) > 10000 { // не даём таблице расти бесконечно
+			for k, v := range l.buckets {
+				if now.Sub(v.last) > time.Minute {
+					delete(l.buckets, k)
+				}
+			}
+		}
+		b = &bucket{tokens: l.burst, last: now}
+		l.buckets[key] = b
+	}
+	b.tokens = min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.rate)
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// rateLimit ограничивает все запросы и отдельно, строже, регистрацию игроков.
+func rateLimit(next http.Handler) http.Handler {
+	general := newLimiter(30, 60)       // 30 запросов в секунду, запас 60
+	register := newLimiter(10.0/60, 10) // 10 регистраций в минуту
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip, now := clientIP(r), time.Now()
+		if !general.allow(ip, now) || (r.Method == http.MethodPost && r.URL.Path == "/api/players" && !register.allow(ip, now)) {
+			w.Header().Set("Retry-After", "60")
+			writeErr(w, http.StatusTooManyRequests, "слишком много запросов, подождите")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

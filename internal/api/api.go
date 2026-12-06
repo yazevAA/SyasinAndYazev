@@ -53,7 +53,7 @@ func New(st store.Store, h *hub.Hub, pub broker.Publisher) http.Handler {
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/swagger/index.html", http.StatusFound)
 	})
-	return logRequests(s.mux)
+	return logRequests(rateLimit(s.mux))
 }
 
 func logRequests(next http.Handler) http.Handler {
