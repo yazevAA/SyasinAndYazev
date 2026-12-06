@@ -1,0 +1,7 @@
+.git
+.superpowers
+assets/raw
+docs
+rubezh
+*.exe
+deploy/.env
