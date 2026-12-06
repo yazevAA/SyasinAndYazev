@@ -21,7 +21,7 @@ type Publisher interface {
 type Nop struct{}
 
 func (Nop) Publish(context.Context, proto.Event) error { return nil }
-func (Nop) Close() error                                { return nil }
+func (Nop) Close() error                               { return nil }
 
 // Memory запоминает события (для тестов).
 type Memory struct {

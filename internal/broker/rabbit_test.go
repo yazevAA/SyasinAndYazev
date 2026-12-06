@@ -18,6 +18,20 @@ func TestMemoryPublisher(t *testing.T) {
 	}
 }
 
+func TestShardStable(t *testing.T) {
+	seen := map[int]bool{}
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		s := shardOf(id, 4)
+		if s != shardOf(id, 4) || s < 0 || s >= 4 {
+			t.Fatal("номер воркера должен быть постоянным")
+		}
+		seen[s] = true
+	}
+	if len(seen) < 2 {
+		t.Fatal("партии должны распределяться по разным воркерам")
+	}
+}
+
 func TestRabbitBufferNeverBlocks(t *testing.T) {
 	r := NewRabbit("amqp://guest:guest@127.0.0.1:1/", 2) // недоступный брокер
 	r.logf = func(string, ...any) {}

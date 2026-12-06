@@ -117,6 +117,16 @@ func (r *Rabbit) pump(ch *amqp.Channel, closed chan *amqp.Error) bool {
 	}
 }
 
+// shardOf выбирает воркера по ключу (FNV-1a).
+func shardOf(key string, n int) int {
+	h := uint32(2166136261)
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= 16777619
+	}
+	return int(h % uint32(n))
+}
+
 func dial(url string) (*amqp.Connection, *amqp.Channel, error) {
 	conn, err := amqp.DialConfig(url, amqp.Config{Heartbeat: 10 * time.Second, Dial: amqp.DefaultDial(5 * time.Second)})
 	if err != nil {
@@ -192,12 +202,16 @@ func consumeOnce(ctx context.Context, url, queue string, keys []string, workers 
 	if err != nil {
 		return err
 	}
+	// Раздача по воркерам по номеру партии: события одной партии обрабатываются
+	// строго по порядку одним воркером, разные партии идут параллельно.
+	shards := make([]chan amqp.Delivery, workers)
 	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
+	for i := range shards {
+		shards[i] = make(chan amqp.Delivery, 16)
 		wg.Add(1)
-		go func() {
+		go func(in <-chan amqp.Delivery) {
 			defer wg.Done()
-			for d := range deliveries {
+			for d := range in {
 				var ev proto.Event
 				if err := json.Unmarshal(d.Body, &ev); err != nil {
 					log.Printf("rabbitmq: битое сообщение отброшено: %v", err)
@@ -211,8 +225,22 @@ func consumeOnce(ctx context.Context, url, queue string, keys []string, workers 
 				}
 				_ = d.Ack(false)
 			}
-		}()
+		}(shards[i])
 	}
+	go func() {
+		defer func() {
+			for _, s := range shards {
+				close(s)
+			}
+		}()
+		for d := range deliveries {
+			var head struct {
+				GameID string `json:"game_id"`
+			}
+			_ = json.Unmarshal(d.Body, &head)
+			shards[shardOf(head.GameID, workers)] <- d
+		}
+	}()
 	closed := conn.NotifyClose(make(chan *amqp.Error, 1))
 	select {
 	case <-ctx.Done():

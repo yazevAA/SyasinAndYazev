@@ -1,0 +1,211 @@
+openapi: 3.0.3
+info:
+  title: Урановый рубеж — игровой сервер
+  version: "1.0"
+  description: |
+    API сервера пошаговой тактики «Урановый рубеж».
+    Игрок регистрируется и получает токен. Токен передаётся в заголовке `Authorization: Bearer <token>`.
+    Ходы идут по WebSocket `/ws/games/{id}?token=<token>`: клиент шлёт `{"type":"action","action":{...}}`,
+    сервер после каждого принятого действия рассылает обоим игрокам `{"type":"state", ...}` с полным состоянием партии.
+servers:
+  - url: /
+tags:
+  - name: Игроки
+  - name: Партии
+  - name: Служебное
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string, example: имя уже занято }
+    Player:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        name: { type: string, example: Аня }
+        rating: { type: integer, example: 1000 }
+        wins: { type: integer }
+        losses: { type: integer }
+        draws: { type: integer }
+    RegisterRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 24, example: Аня, description: "буквы, цифры, пробел, _ и -" }
+    RegisterResponse:
+      allOf:
+        - $ref: '#/components/schemas/Player'
+        - type: object
+          properties:
+            token: { type: string, example: 9f2c0d6b8a1e4f7c9d3b5a6e8f0c1d2e }
+    Options:
+      type: object
+      properties:
+        BeginnerWin: { type: boolean, description: проигрыш при 15 повреждениях }
+        LullLimit: { type: integer, description: ходов без повреждений до конца партии, 0 — выключено }
+    Game:
+      type: object
+      properties:
+        id: { type: string, example: 3fa85f64a1b2 }
+        status: { type: string, enum: [waiting, playing, finished, aborted] }
+        player_a: { type: string, description: синие (создатель) }
+        player_b: { type: string, description: красные }
+        options: { $ref: '#/components/schemas/Options' }
+        winner: { type: integer, nullable: true, description: "0 синие, 1 красные, 2 ничья" }
+        turns: { type: integer }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+    CreateGameRequest:
+      type: object
+      properties:
+        beginner_win: { type: boolean, default: false }
+        lull_limit: { type: integer, default: 40, minimum: 0, maximum: 500 }
+    Action:
+      type: object
+      description: Действие игрока (engine.Action). Kind 0 расстановка, 1 кража, 2 пропуск, 3 ход, 4 активация, 5 выбор шлюза, 6 ход биодроном, 7 конец хода.
+      properties:
+        Kind: { type: integer }
+        Piece: { type: integer }
+        To: { type: object, properties: { X: { type: integer }, Y: { type: integer } } }
+        Explode: { type: boolean }
+        Gunners: { type: array, items: { type: integer } }
+        Targets: { type: array, items: { type: integer } }
+        Res: { type: integer }
+        Target: { type: integer }
+        FromWh: { type: integer }
+    Move:
+      type: object
+      properties:
+        seq: { type: integer }
+        side: { type: integer }
+        action: { $ref: '#/components/schemas/Action' }
+        at: { type: string, format: date-time }
+paths:
+  /api/health:
+    get:
+      tags: [Служебное]
+      summary: Проверка живости сервера, базы и брокера
+      responses:
+        "200":
+          description: всё работает
+          content:
+            application/json:
+              example: { status: ok, db: ok, version: 1, active_games: 2, events_sent: 140, events_dropped: 0 }
+        "503": { description: база недоступна }
+  /api/players:
+    post:
+      tags: [Игроки]
+      summary: Регистрация игрока
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        "201":
+          description: игрок создан, токен выдан один раз
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterResponse' }
+        "400": { description: неверное имя, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        "409": { description: имя занято, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/players/{name}:
+    get:
+      tags: [Игроки]
+      summary: Статистика игрока
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: игрок, content: { application/json: { schema: { $ref: '#/components/schemas/Player' } } } }
+        "404": { description: нет такого игрока }
+  /api/leaderboard:
+    get:
+      tags: [Игроки]
+      summary: Рейтинг игроков (Эло), до 50 лучших
+      responses:
+        "200":
+          description: по убыванию рейтинга
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Player' } }
+  /api/games:
+    get:
+      tags: [Партии]
+      summary: Список партий
+      parameters:
+        - name: status
+          in: query
+          description: статусы через запятую, по умолчанию waiting,playing
+          schema: { type: string, example: "waiting" }
+      responses:
+        "200":
+          description: партии, новые первыми
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Game' } }
+    post:
+      tags: [Партии]
+      summary: Создать партию (создатель играет синими)
+      security: [{ token: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateGameRequest' }
+      responses:
+        "201": { description: партия ждёт соперника, content: { application/json: { schema: { $ref: '#/components/schemas/Game' } } } }
+        "401": { description: нет или неверный токен }
+  /api/games/{id}:
+    get:
+      tags: [Партии]
+      summary: Сведения о партии
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: партия, content: { application/json: { schema: { $ref: '#/components/schemas/Game' } } } }
+        "404": { description: нет такой партии }
+  /api/games/{id}/join:
+    post:
+      tags: [Партии]
+      summary: Войти в партию красными; партия начинается
+      security: [{ token: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: партия началась, content: { application/json: { schema: { $ref: '#/components/schemas/Game' } } } }
+        "401": { description: нет или неверный токен }
+        "404": { description: нет такой партии }
+        "409": { description: в партию уже вошли или это ваша партия }
+  /api/games/{id}/moves:
+    get:
+      tags: [Партии]
+      summary: Все принятые действия партии по порядку
+      description: Вместе с seed на сервере этого достаточно, чтобы восстановить партию ход за ходом.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: действия
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Move' } }
+  /ws/games/{id}:
+    get:
+      tags: [Партии]
+      summary: WebSocket партии
+      description: |
+        Подключение игрока к своей партии. Первым сообщением сервер присылает текущее состояние.
+        Клиент: `{"type":"action","action":{...}}` или `{"type":"ping"}`.
+        Сервер: `state` (seq, side, status, state, events), `reject` (error), `opponent` (online), `pong`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: token, in: query, required: true, schema: { type: string } }
+      responses:
+        "101": { description: соединение установлено }
+        "401": { description: неверный токен }
+        "403": { description: вы не участник партии }
+        "404": { description: партия не идёт }
