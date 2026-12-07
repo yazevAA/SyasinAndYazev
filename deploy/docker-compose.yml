@@ -1,0 +1,95 @@
+# Игровой сервер «Уранового рубежа»: docker compose -f deploy/docker-compose.yml up -d --build
+# Пароли берутся из deploy/.env (образец: deploy/.env.example).
+name: rubezh
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-go-service: &go-service
+  logging: *logging
+  build:
+    context: ..
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  environment: &go-env
+    DATABASE_URL: postgres://rubezh:${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в deploy/.env}@postgres:5432/rubezh?sslmode=disable
+    AMQP_URL: amqp://rubezh:${RABBITMQ_PASSWORD:?задайте RABBITMQ_PASSWORD в deploy/.env}@rabbitmq:5672/
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    pull_policy: missing
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: rubezh
+      POSTGRES_USER: rubezh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rubezh -d rubezh"]
+      interval: 5s
+      retries: 20
+    mem_limit: 256m
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    pull_policy: missing
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      RABBITMQ_DEFAULT_USER: rubezh
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      retries: 20
+    ports:
+      - "127.0.0.1:15672:15672" # панель управления только с самого сервера
+    mem_limit: 384m
+
+  server:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        TARGET: server
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
+    image: rubezh-server:${IMAGE_TAG:-local}
+    environment:
+      <<: *go-env
+      RUBEZH_ADDR: ":8095"
+      GOMEMLIMIT: 100MiB
+    ports:
+      - "8095:8095"
+    mem_limit: 128m
+
+  stats:
+    <<: *go-service
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        TARGET: stats
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
+    image: rubezh-stats:${IMAGE_TAG:-local}
+    environment:
+      <<: *go-env
+      JOURNAL_DIR: /data/journals
+      WORKERS: "4"
+      GOMEMLIMIT: 48MiB
+    volumes:
+      - journals:/data/journals
+    mem_limit: 64m
+
+volumes:
+  pgdata:
+  journals:

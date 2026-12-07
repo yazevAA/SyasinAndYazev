@@ -13,7 +13,7 @@ import (
 func main() {
 	seed := flag.Uint64("seed", 0, "зерно случайности (0 = от времени)")
 	shot := flag.String("screenshot", "", "сохранить кадр в PNG и выйти")
-	scene := flag.String("scene", "", "тестовая сцена: menu, help, settings, setup, start, select, battle, activate, over")
+	scene := flag.String("scene", "", "тестовая сцена: menu, help, settings, lobby, setup, start, select, battle, activate, over")
 	flag.Parse()
 	ebiten.SetWindowTitle("Урановый рубеж")
 	ebiten.SetWindowSize(ui.ScreenW, ui.ScreenH)

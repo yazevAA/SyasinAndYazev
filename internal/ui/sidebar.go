@@ -29,6 +29,13 @@ func (g *Game) drawSidebar(dst *ebiten.Image) {
 	} else {
 		drawText(dst, "Ход "+itoa(s.Turn)+": "+s.Active.Name(), ft.big, x+12, y, colSide[s.Active])
 		drawText(dst, "фаза: "+phaseNames[s.Phase], ft.small, x+12, y+26, colDim)
+		if g.net != nil {
+			opp := "соперник в сети"
+			if !g.net.oppOnline {
+				opp = "соперник не в сети"
+			}
+			drawText(dst, "сеть: вы "+g.net.side.Name()+", "+opp, ft.small, x+120, y+26, colSide[g.net.side])
+		}
 		if s.Die > 0 && s.Phase != e.PhSetup {
 			fillRect(dst, ScreenW-70, y, 48, 48, color.RGBA{240, 240, 240, 255})
 			drawTextCentered(dst, itoa(s.Die), ft.huge, ScreenW-46, y-6, color.RGBA{20, 20, 30, 255})

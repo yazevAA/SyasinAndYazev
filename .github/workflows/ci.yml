@@ -1,0 +1,79 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Тесты
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: rubezh
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        ports: ["5672:5672"]
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 10s --health-retries 20
+    env:
+      RUBEZH_TEST_PG: postgres://postgres:test@localhost:5432/rubezh
+      RUBEZH_TEST_AMQP: amqp://guest:guest@localhost:5672/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Библиотеки для окна (Ebitengine)
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libasound2-dev
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -short -count=1 ./...
+
+  client:
+    name: Сборка игры
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libasound2-dev
+      - name: Linux и Windows
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w" -o dist/rubezh-linux ./cmd/rubezh
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/rubezh-windows.exe ./cmd/rubezh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rubezh-client
+          path: dist/
+
+  docker:
+    name: Образы Docker
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --build-arg TARGET=server -t rubezh-server:ci .
+      - run: docker build --build-arg TARGET=stats -t rubezh-stats:ci .
+
+  deploy:
+    name: Развёртывание на сервер
+    needs: [test, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, rubezh]
+    concurrency: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./deploy/deploy.sh
