@@ -279,7 +279,7 @@ func (s *Server) moves(w http.ResponseWriter, r *http.Request) {
 var (
 	wsReadTimeout = 45 * time.Second // клиент шлёт ping каждые 15 с
 	wsReadLimit   = int64(16 << 10)  // один кадр не больше 16 КБ
-	wsActionRate  = 20.0             // действий в секунду на соединение
+	wsActionRate  = 20.0             // действий в секунду на соединение (сверх — ожидание)
 	wsActionBurst = 40
 )
 
@@ -331,8 +331,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 			}
 			switch m.Type {
 			case proto.MsgAction:
-				if !lim.allow("", time.Now()) {
-					c.Close(websocket.StatusPolicyViolation, "слишком много действий")
+				// поток действий притормаживается, а не обрывается: быстрый клиент просто ждёт
+				if !lim.wait(ctx) {
 					return
 				}
 				if m.Action != nil {

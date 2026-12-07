@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"strings"
@@ -47,6 +48,19 @@ func (l *limiter) allow(key string, now time.Time) bool {
 		return false
 	}
 	b.tokens--
+	return true
+}
+
+// wait ждёт свободный жетон (ключ общий); false, если ctx отменён.
+func (l *limiter) wait(ctx context.Context) bool {
+	step := time.Duration(float64(time.Second) / l.rate)
+	for !l.allow("", time.Now()) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(step):
+		}
+	}
 	return true
 }
 

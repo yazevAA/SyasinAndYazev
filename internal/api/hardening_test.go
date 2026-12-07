@@ -113,29 +113,41 @@ func TestOversizedFrameClosesConnection(t *testing.T) {
 	}
 }
 
-func TestActionFloodClosesConnection(t *testing.T) {
+func TestActionFloodThrottledNotDropped(t *testing.T) {
+	oldRate, oldBurst := wsActionRate, wsActionBurst
+	wsActionRate, wsActionBurst = 50, 10
+	t.Cleanup(func() { wsActionRate, wsActionBurst = oldRate, oldBurst })
 	e := newEnv(t)
 	g, a, _ := game(t, e)
 	c := wsDial(t, e, g.ID, a.Token)
 	defer c.CloseNow()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	var first proto.ServerMsg
+	wsjson.Read(ctx, c, &first) // начальное состояние
+	const n = 60
+	start := time.Now()
 	go func() {
-		for i := 0; i < 500 && ctx.Err() == nil; i++ {
+		for i := 0; i < n && ctx.Err() == nil; i++ {
 			act := engine.Action{Kind: engine.ActEndBio}
 			if wsjson.Write(ctx, c, proto.ClientMsg{Type: proto.MsgAction, Action: &act}) != nil {
 				return
 			}
 		}
 	}()
-	for {
+	// на каждое действие сервер отвечает (отказом или состоянием), соединение не рвётся
+	for got := 0; got < n; {
 		var m proto.ServerMsg
 		if err := wsjson.Read(ctx, c, &m); err != nil {
-			if ctx.Err() != nil {
-				t.Fatal("сервер не закрыл соединение при потоке действий")
-			}
-			return
+			t.Fatalf("соединение закрыто после %d ответов: %v", got, err)
 		}
+		if m.Type == proto.MsgReject || m.Type == proto.MsgState {
+			got++
+		}
+	}
+	// (60 - 10 запаса) / 50 в секунду = 1 с: сервер притормаживает поток
+	if el := time.Since(start); el < 800*time.Millisecond {
+		t.Fatalf("поток не притормаживается: %v", el)
 	}
 }
 
